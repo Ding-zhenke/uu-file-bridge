@@ -1,4 +1,4 @@
-"""Codex UU File Bridge. Terminal-only file transport. Return compact JSON only."""
+"""Codex UU File Bridge. Terminal transport or optional native background transfer."""
 import argparse, contextlib, json, os, shutil, subprocess, sys, time, uuid
 from pathlib import Path
 from payload import operate, check
@@ -125,12 +125,17 @@ def run(args,report):
     from wire import wire,peer_watch
     peer=Remote(cli,d['id'],'uuf-'+job[:12])
     peer.monitor_logs=logs
-    report.update(transport='uu-terminal',allow_uu_logs=logs)
+    fast=args.native_background
+    report.update(transport='uu-native-background' if fast else 'uu-terminal',allow_uu_logs=logs)
     with exclusive(), guard, peer, peer_watch(peer,logs,job,report) as remote_check:
         def send(**kwargs):
             guard.poll()
             guard.ensure()
             remote_check()
+            if fast:
+                import background
+                check(resolve(devices(cli),d['id'])==d,'Device changed')
+                return background.send(powershell(),d['name'],guard,remote_check,report,args.timeout,**kwargs)
             return wire(peer,guard,args.timeout,**kwargs)
         try:
             guard.ensure()
@@ -154,6 +159,8 @@ def main():
         sub=commands.add_parser(name)
         sub.add_argument('--device',required=True)
         if name!='plan':
+            sub.add_argument('--native-background',action='store_true',
+                             help='Use a matching UU transfer panel already open in the background')
             sub.add_argument('--source',required=True,help='Absolute path to a file or folder')
             sub.add_argument('--dest',required=True,help='Existing receiving directory')
             sub.add_argument('--timeout',type=int,default=3600)

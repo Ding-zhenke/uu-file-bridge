@@ -1,4 +1,4 @@
-# UU File Bridge 0.2.0
+# UU File Bridge 0.3.0
 
 通过已登录的 Windows 网易 UU 远程桌面版复制一个文件或整个目录，保留中文名称、相对子目录和空目录。发起端安装此 Codex 插件即可双向操作。账号须已有目标设备的远程终端和对应目录读写权限。
 
@@ -14,19 +14,31 @@ codex plugin marketplace add "$((Get-Location).Path)" --json
 codex plugin add uu-file-bridge@uu-file-bridge-local --json
 ```
 
-在新会话中，可以说“用 UU 把 D:\研究\案例一 发到实验机的 E:\收件”，或“用 UU 从实验机取回 E:\结果\谱线.csv 到 D:\接收”。当前版仅通过 UU CLI 终端执行。传输时鼠标、键盘、剪贴板和前台窗口均由用户继续使用。必要时用环境变量 `UU_BRIDGE_CLI` 指定官方 CLI 完整路径。
+在新会话中，可以说“用 UU 把 D:\研究\案例一 发到实验机的 E:\收件”，或“用 UU 从实验机取回 E:\结果\谱线.csv 到 D:\接收”。默认走 UU CLI 终端，使用 `--native-background` 可启用后台高速传输。传输时鼠标、键盘、剪贴板和前台窗口均由用户继续使用。必要时用环境变量 `UU_BRIDGE_CLI` 指定官方 CLI 完整路径。
+
+## 后台高速传输
+
+Windows 上先打开目标设备的 UU 文件传输窗口，切回日常应用，保留 UU 面板在后台并保持展开。可被其他窗口遮挡。执行期间请让这个传输面板单独处理当前任务。脚本会切换面板目录，在 UU 原生队列添加任务。程序使用 Windows UI Automation 读取控件与状态，定向发送窗口消息，用 PrintWindow 读取勾选和发送按钮的颜色。代码没有移动系统光标、发送全局按键、操作剪贴板或主动激活窗口的调用。需要正常的交互式桌面。UU 升级、不同主题或缩放可能改变控件，校验异常时会停止。
+
+```powershell
+$b = ".\skills\uu-transfer\scripts\bridge.py"
+python -B $b push --native-background --device "实验机" --source "D:\仿真\案例" --dest "E:\收件"
+python -B $b pull --native-background --device "实验机" --source "E:\结果" --dest "D:\接收"
+```
+
+遇到 `submitted=true` 和异常时先按 job 在 UU 队列核实结果。脚本只提交一次，保留任务历史。控制面和打包校验仍走 UU 终端，大文件本体由原生面板发送。原生模式依赖已登录的桌面应用，暂未提供独立无界面高速连接。
 
 ## 直连检查
 
 默认严格检查。若已明确允许下列两个日志域名走代理，且两端 TYTY 均运行，可用 `python -B $b --allow-uu-logs pull --device "实验机" --source "E:\结果\谱线.csv" --dest "D:\接收"`。这个开关只改变本次监测规则，两端均需 psutil。监测各端 TYTY 管道和进程连接，检查 TUN，按源端口关联日志域名。采样存在间隙，遇到监控中断或无法归类的连接须检查回执。
 
 
-插件为自己及子进程清除常见代理环境变量，并设 `NO_PROXY=*`，保持系统和 TYTY 配置原样。调用 UU 前检查 Windows 用户代理设置。若启用了手动代理，要求以下两个在本机排查时观察到的网易域名已有直连例外。使用自动配置脚本、TYTY 开启 TUN、代理控制管道读取失败等情况下会中止。
+插件为自己及子进程清除常见代理环境变量，并设 `NO_PROXY=*`，保持系统和 TYTY 配置原样。调用 UU 前检查 Windows 用户代理设置。默认严格模式下，若启用了手动代理，要求以下两个在本机排查时观察到的网易域名已有直连例外。使用自动配置脚本、TYTY 开启 TUN、代理控制管道读取失败等情况下会中止。
 
 - `sentry.netease.com`
 - `sigma-a56xxfctlog-a56xxfct.proxima.nie.netease.com`
 
-运行时检查本机 UU 到 TYTY 监听端口的连接和 TYTY 活动连接，发送前再检查一次。默认严格模式下，远端终端启动时若检出 Tyty 或 Mihomo 进程会停止。采样会漏过瞬时连接，远端仅检查进程。日志例外模式会在远端临时目录启动监测器，结束时核对 peer_monitor_closed。UU 自身选择直连或中继。
+运行时检查本机 UU 到 TYTY 监听端口的连接和 TYTY 活动连接，发送前再检查一次。默认严格模式下，远端终端启动时若检出 Tyty 或 Mihomo 进程会停止。默认模式远端仅检查进程。日志例外模式会在远端临时目录启动监测器，结束时核对 peer_monitor_closed。UU 自身选择直连或中继。
 
 ## 命令行
 
@@ -44,8 +56,8 @@ python -B $b pull --device "实验机" --source "E:\结果\谱线.csv" --dest "D
 ## 文件与回执
 
 - 源、目标均用所属电脑本地盘符的绝对路径。目标参数为已存在的父目录，保留原名，遇到同名目标停止。请先保存并关闭持续写入的文件。拒绝链接、目录联接和设备路径。
-- 在独立临时目录生成无压缩 ZIP。数据经独立伪终端分块校验传输，适合小模型和导出结果。大文件耗时较长。UU CLI 为每次作业创建临时终端，加载随包提供的固定 Python 代码，完成打包、解包、校验与清理。无需另建登录或常驻服务。
+- 在独立临时目录生成无压缩 ZIP。默认模式数据经独立伪终端分块校验传输，适合小模型和导出结果。大文件耗时较长。UU CLI 为每次作业创建临时终端，加载随包提供的固定 Python 代码，完成打包、解包、校验与清理。无需另建登录或常驻服务。
 - 发送端临时盘应能容纳一份 ZIP，接收端临时盘和目标盘分别预留 ZIP 和解包空间。目录清单覆盖文件名、内容和空目录。ACL、备用数据流、时间戳等元数据未纳入校验。
-- 按分块校验、ZIP 大小及 SHA-256、解包目录清单依次验证，最后改名交付。仅清理本次已核验的传输包和空暂存目录。异常时查看 `job`、`stage`、`cleanup_errors`，按任务 ID 检查两端临时目录 `uuf-in-<job>`、`uuf-out-<job>`。超时先核对目的文件和回执再决定重试。可用 `--timeout 3600` 指定传输超时秒数。
-- JSON 中 `ok=true`、`stage=verified` 和 `receipt.verified=true` 表示交付通过，另核对 `cleanup_errors` 和 `route`。计时覆盖终端传输阶段。独立的仿真适配器可使用 `device`、`job`、`receipt.path`、`receipt.tree` 关联已交付输入、仿真作业和结果回传。当前版本仅提供传输命令。
+- 按终端分块校验或原生队列状态、ZIP 大小及 SHA-256、解包目录清单依次验证，最后改名交付。仅清理本次已核验的传输包和空暂存目录。异常时查看 `job`、`stage`、`cleanup_errors`，按任务 ID 检查两端临时目录 `uuf-in-<job>`、`uuf-out-<job>`。超时先核对目的文件和回执再决定重试。可用 `--timeout 3600` 指定传输超时秒数。
+- JSON 中 `ok=true`、`stage=verified` 和 `receipt.verified=true` 表示交付通过，另核对 `cleanup_errors` 和 `route`。`seconds` 计终端数据阶段或后台原生发送至队列完成的时间，未计入登录状态检查、打包与哈希等步骤。独立的仿真适配器可使用 `device`、`job`、`receipt.path`、`receipt.tree` 关联已交付输入、仿真作业和结果回传。当前版本仅提供传输命令。
 - 离线回归运行 `python -B -m unittest discover -s tests -v`。离线测试覆盖本地双目录与 Windows 伪终端，真实设备和分流另行验收。

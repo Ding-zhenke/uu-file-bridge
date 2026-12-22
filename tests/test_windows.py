@@ -9,12 +9,23 @@ import direct
 
 @unittest.skipUnless(os.name=='nt','Windows only')
 class WindowsTests(unittest.TestCase):
-    def test_transport_is_terminal_only(self):
+    def test_default_uses_terminal(self):
         import inspect
         source=inspect.getsource(bridge.run)
         self.assertIn('wire(peer,guard',source)
         self.assertNotIn('native(',source)
         self.assertNotIn('SetCursorPos',source)
+        self.assertIn('if fast:',source)
+        self.assertIn('background.send(',source)
+
+    def test_panel_no_desktop_input(self):
+        import re
+        scripts=sorted(bridge.HERE.glob('*.ps1'))
+        self.assertGreaterEqual(len(scripts),4)
+        for path in scripts:
+            source=path.read_text(encoding='utf-8-sig')
+            self.assertNotRegex(source,re.compile(r'SetCursorPos|mouse_event|keybd_event|SendInput|SetForegroundWindow|SetFocus|AttachThreadInput|ShowWindow|Clipboard|SendKeys|SwitchToThisWindow|SetActiveWindow|\.SetValue\(',re.I))
+            self.assertNotIn('SAMPLE-TEST-HOST',source)
 
     def test_real_powershell_frames(self):
         import socket
