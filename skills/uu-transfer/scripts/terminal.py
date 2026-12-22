@@ -47,9 +47,11 @@ class Term:
         m=self.wait(r'UUCHECK:([\w-]+):(True|False):(\d+):END')
         if m[2]!='True':raise RuntimeError('Python missing on remote')
         self.host=m[1]
-        self.line("$ufTy=@(Get-Process -Name Tyty,mihomo -ErrorAction SilentlyContinue).Count;Write-Output ('UF'+'ROUTE:'+$ufTy+';')")
-        if self.wait(r'UFROUTE:(\d+);')[1]!='0' and not getattr(self,'monitor_logs',False):
-            raise RuntimeError('TYTY or Mihomo detected on remote. Verify direct routing on that device first.')
+        # Check the remote Windows user before staging the file helper.
+        self.line(r"$ufGate='blocked';try{$ufP=Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction Stop;if(!$ufP.ProxyEnable -and !$ufP.AutoConfigURL -and !$ufP.AutoDetect -and !(Get-ChildItem Env:|Where-Object {$_.Name -match '_PROXY$' -and $_.Name -ne 'NO_PROXY' -and $_.Value})){$ufGate='ok'}}catch{};Write-Output ('UF'+'ROUTE:'+$ufGate+';')")
+        if self.wait(r'UFROUTE:(ok|blocked);')[1]!='ok':
+            raise RuntimeError('Remote system proxy or unchecked proxy state')
+
     def close(self):
         try:
             if self.p.isalive():

@@ -1,10 +1,10 @@
-# UU File Bridge 0.5.0
+# UU File Bridge 0.6.0
 
 通过已登录的 Windows 网易 UU 远程桌面版复制一个文件或整个目录，保留中文名称、相对子目录和空目录。发起端安装此 Codex 插件即可双向操作。账号须已有目标设备的远程终端和对应目录读写权限。
 
 ## 安装
 
-解压到长期保留的位置，进入含本 README 的目录。两台电脑均需可调用的 Python 3.9+，远端 PowerShell 里应能找到真实的 `python.exe`。发起端还需 PowerShell、UU 中文桌面版及同目录的 `uuyc-cli.exe`。优先使用已安装的依赖。若缺少依赖，请从本地 wheel 目录安装。
+解压到长期保留的位置，进入含本 README 的目录。两台电脑均需 psutil 和可调用的 Python 3.9+，远端 PowerShell 里应能找到真实的 `python.exe`。发起端还需 PowerShell、UU 中文桌面版及同目录的 `uuyc-cli.exe`。优先使用已安装的依赖。若缺少依赖，请从本地 wheel 目录安装。
 
 ```powershell
 python -c "import winpty, psutil"
@@ -32,27 +32,25 @@ python -B $b push --device "实验机" --source "D:\仿真\案例" --dest "E:\�
 python -B $b pull --device "实验机" --source "E:\结果" --dest "D:\接收"
 ```
 
-回执中 `panel.panelAction` 为 `opened`。`panel.uuForegroundSamples` 统计开窗或复用开始后检测到 UU 位于前台的次数。`panel.cursorChanges` 统计定向消息发送前后系统光标坐标发生变化的次数，用户自行移动鼠标也会影响读数。旧参数 `--native-background` 继续有效。高速模式异常时停止，避免自动改用慢速文件通道。
+回执中 `panel.panelAction` 为 `opened`。`panel.uuForegroundSamples` 统计开窗开始后检测到 UU 位于前台的次数。`panel.cursorChanges` 统计定向消息发送前后系统光标坐标发生变化的次数，用户自行移动鼠标也会影响读数。旧参数 `--native-background` 继续有效。高速模式异常时停止，避免自动改用慢速文件通道。
 
 遇到 `submitted=true` 和异常时先按 job 在 UU 队列核实结果。脚本只提交一次，保留任务历史。控制面和打包校验仍走 UU 终端，大文件本体由原生面板发送。原生模式依赖已登录的桌面应用，暂未提供独立无界面高速连接。
 
 ## 每次传输后的断开规则
 
 - 每次作业使用随机命名的独立终端。提交前预查同名会话。原生面板在队列完成后自动关闭，复查窗口已经消失。校验文件、清理两端暂存和临时监测器后退出终端，查询会话列表。若仍有本次终端，只结束该名称并再次核对。保留客户端登录、已有远控、其他终端和窗口。
-- 成功、失败和正常中断时均尝试释放。检查 `panel_release=closed`（高速模式）、`terminal_release=closed`、`disconnected=true`，以及启用日志例外时的 `peer_monitor_closed=true`。这里的断开针对本次作业。无需退出 UU。设备级全断开会影响其他任务，插件未使用该操作。
+- 成功、失败和正常中断时均尝试释放。检查 `panel_release=closed`（高速模式）、`terminal_release=closed`、`disconnected=true`，以及 `peer_monitor_closed=true`。这里的断开针对本次作业。无需退出 UU。设备级全断开会影响其他任务，插件未使用该操作。
 - 如果窗口被接管、队列有未完成项、网络中断或释放检查失败，报告异常并保留冲突资源。强制结束进程或断电可能打断清理。先检查任务号对应的队列、临时目录和 `uuf-<任务号前12位>-<尝试序号>` 终端，避免重复提交。
 
-## 直连检查
+## 仅允许直连
 
-默认严格检查。若已明确允许下列两个日志域名走代理，且两端 TYTY 均运行，可用 `python -B $b --allow-uu-logs pull --device "实验机" --source "E:\结果\谱线.csv" --dest "D:\接收"`。这个开关只改变本次监测规则，两端均需 psutil。监测各端 TYTY 管道和进程连接，检查 TUN，按源端口关联日志域名。采样存在间隙，遇到监控中断或无法归类的连接须检查回执。
+插件所有入口使用同一条规则。查询设备、建立控制连接、收发、终端通道、UU 日志均无代理例外。没有放宽检查的参数。插件只改自己的进程环境，清除代理变量并设 `NO_PROXY=*`，保留系统代理、其他应用、TYTY 及路由设置。
 
+1. 调用 UU 前检查本机当前 Windows 连接、手动代理、自动代理发现、PAC、WinHTTP、持久代理变量、已知代理或隧道、TYTY/Mihomo 活动连接和 UU 到代理监听端口的 TCP 连接。两端都需要支持 `netsh winhttp show advproxy`。代理正在生效、检查异常或无法识别配置时停止，域名直连例外也不放行。
+2. 本机通过后才查询登录与设备。远端检查需要先通过 UU 打开临时终端。先查远端用户代理，再启动同一套检查，首个合格采样后才允许准备文件。监测器在两端持续采样，异常保持到本次任务结束。提交前和原生队列返回后复核，远端采样失效时停止后续交付，仍执行清理。
+3. 检查回执的 `route.policy=direct-only`、`route.alert=false`、`peer_route.samples` 和 `peer_monitor_closed=true`。如在提交后看到警报，核对队列与交付记录再决定重试。已有窗口与系统设置保持原样。
 
-插件为自己及子进程清除常见代理环境变量，并设 `NO_PROXY=*`，保持系统和 TYTY 配置原样。调用 UU 前检查 Windows 用户代理设置。默认严格模式下，若启用了手动代理，要求以下两个在本机排查时观察到的网易域名已有直连例外。使用自动配置脚本、TYTY 开启 TUN、代理控制管道读取失败等情况下会中止。
-
-- `sentry.netease.com`
-- `sigma-a56xxfctlog-a56xxfct.proxima.nie.netease.com`
-
-运行时检查本机 UU 到 TYTY 监听端口的连接和 TYTY 活动连接，发送前再检查一次。默认严格模式下，远端终端启动时若检出 Tyty 或 Mihomo 进程会停止。默认模式远端仅检查进程。日志例外模式会在远端临时目录启动监测器，结束时核对 peer_monitor_closed。UU 自身选择直连或中继。
+**适用范围**　插件负责在可观察的代理条件下拒绝操作。已运行的 UU 进程、远端首次握手、透明网关和已提交的原生任务由客户端或网络管理。采样存在间隔。若要求从首个数据包开始强制隔离，需在两端网络层预先落实出口限制。UU 仍自行协商点对点或官方中继。
 
 ## 命令行
 

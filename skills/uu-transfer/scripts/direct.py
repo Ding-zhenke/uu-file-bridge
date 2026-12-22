@@ -1,27 +1,82 @@
-"""Do not use proxy settings in subprocesses. Audit the already running UU transport separately."""
-import os
-import threading
+"""Strict, read-only proxy checks shared by the initiating and receiving PCs."""
+import ctypes
+import ipaddress
 import json
-import fnmatch
+import os
+import subprocess
+import threading
+import time
+from pathlib import Path
 
 REPORT_HOSTS=('sentry.netease.com','sigma-a56xxfctlog-a56xxfct.proxima.nie.netease.com')
+PROXY_NAMES=('tyty','mihomo','clash','sing-box','singbox','v2ray','xray','shadowsocks',
+             'hysteria','privoxy','proxifier','proxycap','nekoray','nekobox','flclash',
+             'socks5','gost.exe','mitmproxy','fiddler','charles.exe','tun2socks','warp-svc')
 
-def missing_exceptions(overrides):
-    rules=[p.strip().lower() for p in overrides.split(';') if p.strip()]
-    return [h for h in REPORT_HOSTS if not any(fnmatch.fnmatchcase(h,p) for p in rules)]
+
+def proxy_key(k):
+    return k.lower().endswith('_proxy') and k.lower()!='no_proxy'
+
+
+def direct_env():
+    for key in list(os.environ):
+        if proxy_key(key) or key.lower()=='no_proxy':
+            del os.environ[key]
+    os.environ['NO_PROXY']='*'
+
+
+def require_clean(manual,pac,auto,winhttp):
+    if manual:raise RuntimeError('Direct only: Windows system proxy enabled')
+    if pac or auto:raise RuntimeError('Direct only: PAC or automatic proxy discovery enabled')
+    if winhttp:raise RuntimeError('Direct only: WinHTTP proxy enabled')
+
 
 def system_check():
     import winreg
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER,r'Software\Microsoft\Windows\CurrentVersion\Internet Settings') as key:
-        def value(name,default):
+        def value(name):
             try:return winreg.QueryValueEx(key,name)[0]
-            except FileNotFoundError:return default
-        if value('AutoConfigURL',''):
-            raise RuntimeError('Proxy auto-config detected. Verify direct routing before use.')
-        if value('ProxyEnable',0):
-            missing=missing_exceptions(value('ProxyOverride',''))
-            if missing:
-                raise RuntimeError('System proxy enabled. Missing direct exceptions: '+', '.join(missing))
+            except FileNotFoundError:return None
+        require_clean(value('ProxyEnable'),value('AutoConfigURL'),value('AutoDetect'),False)
+    for hive,path in [(winreg.HKEY_CURRENT_USER,'Environment'),
+                      (winreg.HKEY_LOCAL_MACHINE,r'SYSTEM\CurrentControlSet\Control\Session Manager\Environment')]:
+        with winreg.OpenKey(hive,path) as key:
+            for i in range(winreg.QueryInfoKey(key)[1]):
+                name,val,_=winreg.EnumValue(key,i)
+                if proxy_key(name) and val:raise RuntimeError('Direct only: persistent proxy environment detected')
+    # WinINet's effective connection settings include automatic detection and VPN profiles.
+    class User(ctypes.Structure):
+        _fields_=[('auto',ctypes.c_int),('pac',ctypes.c_void_p),('proxy',ctypes.c_void_p),('bypass',ctypes.c_void_p)]
+    class Machine(ctypes.Structure):
+        _fields_=[('access',ctypes.c_uint32),('proxy',ctypes.c_void_p),('bypass',ctypes.c_void_p)]
+    user,machine=User(),Machine()
+    api=ctypes.windll.winhttp
+    try:
+        if not api.WinHttpGetIEProxyConfigForCurrentUser(ctypes.byref(user)):
+            raise RuntimeError('Cannot verify active user proxy settings')
+        if not api.WinHttpGetDefaultProxyConfiguration(ctypes.byref(machine)):
+            raise RuntimeError('Cannot verify WinHTTP default settings')
+        require_clean(user.proxy,user.pac,user.auto,machine.access!=1 or machine.proxy)
+    finally:
+        for p in (user.pac,user.proxy,user.bypass,machine.proxy,machine.bypass):
+            if p:ctypes.windll.kernel32.GlobalFree(ctypes.c_void_p(p))
+
+
+def advanced_check():
+    exe=Path(os.environ['SystemRoot'])/'System32'/'netsh.exe'
+    proc=subprocess.run([str(exe),'winhttp','show','advproxy'],capture_output=True,timeout=8,
+                        creationflags=subprocess.CREATE_NO_WINDOW)
+    # netsh localizes its header. Only parse the JSON flags, never log endpoints.
+    raw=proc.stdout.replace(b'\0',b'')
+    try:
+        cfg=json.loads(raw[raw.index(b'{'):raw.rindex(b'}')+1].decode('utf8','replace'))
+        flags=[cfg[k] for k in ('ProxyIsEnabled','AutoConfigIsEnabled','AutoDetect')]
+        if proc.returncode or not all(type(v) is bool for v in flags):raise ValueError()
+    except (ValueError,KeyError,TypeError):
+        raise RuntimeError('Cannot verify WinHTTP advanced settings') from None
+    require_clean(False,flags[1],flags[2],flags[0])
+
+
 def read(ep):
     with open(r'\\.\pipe\MihomoParty\mihomo','r+b',buffering=0) as f:
         f.write(('GET /'+ep+' HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n').encode())
@@ -42,46 +97,47 @@ def read(ep):
         body=out
     return json.loads(body)
 
-def direct_env():
-    for key in list(os.environ):
-        if key.lower() in ('all_proxy','http_proxy','https_proxy','ftp_proxy','socks_proxy'):
-            del os.environ[key]
-    os.environ['NO_PROXY']='*'
+def check_mihomo():
+    cfg=read('configs')
+    if cfg.get('tun',{}).get('enable') is not False or any(cfg.get(k) for k in ('redir-port','tproxy-port')):
+        raise RuntimeError('Direct only: TUN, interception or unknown configuration')
+    for item in read('connections')['connections']:
+        meta=item['metadata']
+        host=(meta.get('host') or '').lower().rstrip('.')
+        if (os.path.basename(meta.get('process') or '').lower().startswith(('gameviewer','uuyc'))
+                or host in REPORT_HOSTS or host.endswith(('.nrd.nie.163.com','.uuyc.163.com')) or host=='uuyc.163.com'):
+            raise RuntimeError('Direct only: UU traffic detected in TYTY')
+    return {cfg.get(k) for k in ('port','socks-port','mixed-port')}-{None,0}
+
+
+def inspect_tcp(rows,apps,proxies,ports):
+    listeners={e.laddr.port for e in rows if e.pid in proxies and e.status=='LISTEN'}|ports
+    for e in rows:
+        if e.pid not in apps or not e.raddr:continue
+        ip=ipaddress.ip_address(e.raddr.ip.split('%')[0])
+        ip=getattr(ip,'ipv4_mapped',None) or ip
+        if ip.is_loopback and e.raddr.port in listeners:
+            raise RuntimeError('Direct only: UU connected to proxy listener')
 
 
 def audit():
     import psutil
     system_check()
+    if any(proxy_key(k) and v for k,v in os.environ.items()):
+        raise RuntimeError('Direct only: proxy environment detected')
     processes={p.pid:(p.info['name'] or '').lower() for p in psutil.process_iter(['name'])}
-    names=('gameviewer.exe','gameviewerserver.exe','uuyc-cli.exe','gameviewerservice.exe','gameviewerhealthd.exe')
-    uu={i for i,n in processes.items() if n in names}
-    if 'gameviewer.exe' not in processes.values():
-        raise RuntimeError('Run in the interactive Windows session with UU open')
-    proxy={i for i,n in processes.items() if n in ('tyty.exe','mihomo.exe')}
-    active='tyty.exe' in processes.values()
-    result={'tyty':active, 'uu_proxy_tcp':0}
-    if not proxy:
-        return result
-    ports=set()
-    if active:
-        config=read('configs')
-        if 'mode' not in config or config.get('tun',{}).get('enable'):
-            raise RuntimeError('Check TYTY routing and TUN before transfer')
-        ports.update(config.get(k) for k in ('port','socks-port','mixed-port'))
-        result['tun']=False
-        items=read('connections')['connections']
-        for entry in items:
-            m=entry['metadata']
-            if (os.path.basename(m.get('process') or '').lower() in names
-                    or (m.get('host') or '').lower() in REPORT_HOSTS
-                    or (m.get('host') or '').lower().endswith(('.nrd.nie.163.com','uuyc.163.com'))):
-                raise RuntimeError('UU traffic observed in TYTY')
-    conns=psutil.net_connections(kind='tcp')
-    ports.update(e.laddr.port for e in conns if e.pid in proxy and e.status=='LISTEN')
-    for e in conns:
-        if e.pid in uu and e.raddr and e.raddr.ip in ('127.0.0.1','::1','::ffff:127.0.0.1') and e.raddr.port in ports:
-            raise RuntimeError('UU connected to a local proxy')
-    return result
+    apps={i for i,n in processes.items() if n.startswith(('gameviewer','uuyc'))}
+    if not apps:raise RuntimeError('UU process unavailable for route inspection')
+    proxies={i for i,n in processes.items() if n.startswith(PROXY_NAMES)}
+    for name,stat in psutil.net_if_stats().items():
+        if stat.isup and (name.lower().startswith(('tun','tap-')) or any(t in name.casefold() for t in ('wintun','wireguard','clash','mihomo','tyty','tun2socks','sing-box','vpn','tailscale','zerotier','cloudflare warp'))):
+            raise RuntimeError('Direct only: active tunnel adapter')
+    monitored=any(processes[i] in ('tyty.exe','mihomo.exe') for i in proxies)
+    if any(processes[i] not in ('tyty.exe','mihomo.exe') for i in proxies):
+        raise RuntimeError('Direct only: unverified proxy application active')
+    ports=check_mihomo() if monitored else set()
+    inspect_tcp(psutil.net_connections(kind='tcp'),apps,proxies,ports)
+    return dict(policy='direct-only',tyty=monitored,uu_proxy_tcp=0)
 
 
 class DirectGuard:
@@ -90,17 +146,25 @@ class DirectGuard:
         self.stop=threading.Event()
         self.count=0
         self.report={}
+        self.lock=threading.Lock()
+        self.next_advanced=0
     def poll(self):
-        try:
-            self.report=audit()
-            self.count+=1
-        except Exception as err:
-            self.error=err
+        with self.lock:
+            if self.error:return
+            try:
+                self.report=audit()
+                if time.monotonic()>=self.next_advanced:
+                    advanced_check()
+                    self.next_advanced=time.monotonic()+15
+                self.count+=1
+            except Exception as err:
+                self.error=str(err) or 'Unknown route check failure'
     def loop(self):
-        while not self.stop.wait(1.0):
+        while not self.stop.wait(.35):
             self.poll()
+            if self.error:return
     def ensure(self):
-        if self.error:raise RuntimeError('Direct-route check failed: '+str(self.error))
+        if self.error:raise RuntimeError('Direct-route check failed: '+self.error)
     def __enter__(self):
         self.poll()
         self.ensure()
@@ -109,4 +173,18 @@ class DirectGuard:
         return self
     def __exit__(self,*exc):
         self.stop.set()
-        self.thread.join(timeout=3)
+        self.thread.join(timeout=10)
+        if not exc[0]:self.ensure()
+
+
+def watch(root,limit):
+    guard=DirectGuard()
+    until=time.monotonic()+limit
+    while time.monotonic()<until and not (root/'stop').exists():
+        guard.poll()
+        tmp=root/'watch.tmp'
+        tmp.write_text(json.dumps([guard.count,bool(guard.error),time.time()]))
+        tmp.replace(root/'watch.json')
+        if guard.error:break
+        time.sleep(.35)
+    (root/'stopped').touch()

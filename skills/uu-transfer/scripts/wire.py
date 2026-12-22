@@ -6,39 +6,37 @@ from payload import check
 from terminal import encode
 
 @contextlib.contextmanager
-def peer_watch(peer,logs,job,report):
-    if not logs:
-        yield lambda:None
-        return
-    folder=Path(__file__).resolve().parent
-    source='\n'.join((folder/name).read_text(encoding='utf8') for name in ['direct.py','logged_route.py'])
-    source+='\nwatch(Path.cwd())'
+def peer_watch(peer,job,report,timeout):
+    report['peer_monitor_closed']=False
+    source=Path(__file__).with_name('direct.py').read_text(encoding='utf8')
+    source+='\nwatch(Path.cwd(),'+str(int(timeout)+900)+')'
     header="""import tempfile,subprocess,time,sys,json
 from pathlib import Path
 root=Path(tempfile.gettempdir())/""" + repr('uuf-monitor-'+job)+'\n'
     def check_remote():
-        result=frame(peer,header+"""n,l,err,stamp=json.loads((root/'watch.json').read_text())
-print('blocked' if err or time.time()-stamp>5 else json.dumps([n,l]))""")
-        check(result and result!='blocked','remote monitoring failed')
-        n,l=json.loads(result)
-        report['peer_route']=dict(samples=n,logs=l)
+        result=frame(peer,header+"""n,blocked,stamp=json.loads((root/'watch.json').read_text())
+print('blocked' if blocked or not n or (root/'stopped').exists() or not 0<=time.time()-stamp<=5 else str(n))""")
+        check(result.isdigit() and int(result)>0,'Remote direct-only check blocked or stale')
+        report['peer_route']=dict(samples=int(result),policy='direct-only')
     runner="import zlib,base64;exec(zlib.decompress(base64.b64decode('"+encode(zlib.compress(source.encode()))+"')))"
     try:
         start=header+'worker='+repr(runner)+'\n'+"""root.mkdir()
 proc=subprocess.Popen([sys.executable,'-I','-c',worker],cwd=root,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=0x08000000)
-for _ in range(60):
+for _ in range(100):
     if (root/'watch.json').exists() or proc.poll()!=None:break
     time.sleep(.15)
+if not (root/'watch.json').exists() and proc.poll()!=None:(root/'stopped').touch()
 print('started' if (root/'watch.json').exists() else 'failed')"""
         check(frame(peer,start)=='started','remote route monitor unavailable')
+        check_remote()
         yield check_remote
     finally:
         closed=frame(peer,header+"""(root/'stop').touch()
-for _ in range(40):
+for _ in range(80):
     if (root/'stopped').exists():break
     time.sleep(.15)
 if (root/'stopped').exists():
-    for name in ['stop','stopped','watch.json']:(root/name).unlink()
+    for name in ['stop','stopped','watch.json','watch.tmp']:(root/name).unlink(missing_ok=True)
     root.rmdir()
 print('closed' if not root.exists() else 'check')""")
         report['peer_monitor_closed']=closed=='closed'

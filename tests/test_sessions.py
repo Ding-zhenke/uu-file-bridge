@@ -36,18 +36,18 @@ class SessionTests(unittest.TestCase):
     def test_devices_redacts_ids(self):
         report={}
         with patch('bridge.devices',return_value=[DEV]):
-            b._dispatch(b.parser().parse_args(['devices']),report,'cli',MagicMock(),False)
+            b._dispatch(b.parser().parse_args(['devices']),report,'cli',MagicMock())
         self.assertNotIn(DEV['id'],json.dumps(report))
 
     def test_device_revoked_before_connect(self):
         with patch('bridge.devices',return_value=[]),patch('bridge.Remote') as remote,contextlib.ExitStack() as stack:
-            with self.assertRaises(ValueError):b._connect(stack,'cli',DEV,'a'*32,MagicMock(),False,{})
+            with self.assertRaises(ValueError):b._connect(stack,'cli',DEV,'a'*32,MagicMock(),{})
             remote.assert_not_called()
 
     def test_existing_session_preserved(self):
         with patch('bridge.devices',return_value=[DEV]),patch('bridge.Remote') as remote, \
              patch('bridge.terminal_present',return_value=True),patch('bridge.release_session') as close,contextlib.ExitStack() as stack:
-            with self.assertRaises(ValueError):b._connect(stack,'cli',DEV,'a'*32,MagicMock(),False,{})
+            with self.assertRaises(ValueError):b._connect(stack,'cli',DEV,'a'*32,MagicMock(),{})
             remote.assert_not_called()
             close.assert_not_called()
 
@@ -85,7 +85,7 @@ class SessionTests(unittest.TestCase):
                  patch('bridge.Remote') as remote:
                 if start_error:remote.return_value.__enter__.side_effect=KeyboardInterrupt
                 with self.assertRaises(KeyboardInterrupt),contextlib.ExitStack() as stack:
-                    b._connect(stack,'cli',DEV,'a'*32,MagicMock(),False,report)
+                    b._connect(stack,'cli',DEV,'a'*32,MagicMock(),report)
                     raise KeyboardInterrupt()
                 self.assertEqual(report['terminal_release'],'closed')
 
@@ -94,12 +94,12 @@ class SessionTests(unittest.TestCase):
         for release in ('closed','unconfirmed','busy','preserved'):
             report={}
             def transfer(*args):
-                report.update(panel_release=release,stage='verified',cleanup_errors=[])
+                report.update(peer_monitor_closed=True,panel_release=release,stage='verified',cleanup_errors=[])
             with tempfile.TemporaryDirectory() as home,patch.dict(os.environ,LOCALAPPDATA=home), \
                 patch('bridge.exclusive',contextlib.nullcontext),patch('bridge.devices',return_value=[DEV]), \
-                patch('bridge.terminal_present',return_value=False),patch('bridge.Remote'),patch('bridge.transfer',transfer):
+                patch('bridge.terminal_present',return_value=False),patch('bridge.Remote'),patch('wire.peer_watch',return_value=contextlib.nullcontext(lambda:None)),patch('bridge.transfer',transfer):
                 with (contextlib.nullcontext() if release=='closed' else self.assertRaises(ValueError)):
-                    b._dispatch(args,report,'cli',MagicMock(),False)
+                    b._dispatch(args,report,'cli',MagicMock())
                 self.assertEqual(report['terminal_release'],'closed')
                 self.assertEqual(bool(report.get('disconnected')),release=='closed')
 

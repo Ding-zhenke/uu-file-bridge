@@ -78,11 +78,6 @@ class Suite(unittest.TestCase):
             direct.direct_env()
             self.assertEqual(os.environ['NO_PROXY'],'*')
             self.assertFalse('https_proxy' in os.environ or 'ALL_PROXY' in os.environ)
-    def test_direct_exceptions(self):
-        self.assertEqual(len(direct.missing_exceptions('localhost;127.*;<local>')),2)
-        self.assertEqual(direct.missing_exceptions('*.NETEASE.COM'),[])
-        self.assertEqual(direct.missing_exceptions(';'.join(direct.REPORT_HOSTS)),[])
-        self.assertEqual(len(direct.missing_exceptions('sentry.netease.com')),1)
     def test_sticky_alert(self):
         guard=direct.DirectGuard()
         with patch('direct.audit',side_effect=[RuntimeError('proxy'),{}]):
@@ -91,6 +86,6 @@ class Suite(unittest.TestCase):
             with self.assertRaises(RuntimeError):guard.ensure()
     def test_block_before_uu(self):
         from argparse import Namespace
-        with patch.dict(os.environ),patch('bridge.audit',side_effect=RuntimeError('proxy')),patch('bridge.cli_path') as cli:
+        with patch.dict(os.environ),patch('direct.audit',side_effect=RuntimeError('proxy')),patch('bridge.cli_path') as cli:
             with self.assertRaises(RuntimeError):b.run(Namespace(command='push'),{})
             cli.assert_not_called()

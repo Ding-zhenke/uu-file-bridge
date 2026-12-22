@@ -3,7 +3,7 @@ import argparse, contextlib, json, os, re, shutil, subprocess, sys, time, uuid
 from pathlib import Path
 from payload import operate, check
 from terminal import Remote
-from direct import DirectGuard, direct_env, audit
+from direct import DirectGuard, direct_env
 
 HERE=Path(__file__).resolve().parent
 
@@ -128,24 +128,23 @@ def transfer(direction,src,dest,remote,ui,record):
 
 def run(args,report):
     direct_env()
-    logs=getattr(args,'allow_uu_logs',False)
-    if logs:
-        from logged_route import Watch
-        pre=Watch()
-        pre.poll()
-        pre.ensure()
-        report['route']=pre.report
-    else:
-        report['route']=audit()
-    cli=cli_path()
-    if args.command=='doctor':
-        import winpty
-        logged_in(cli)
-        report.update(logged_in=True,terminal_available=True)
-        return
-    with (pre if logs else DirectGuard()) as guard:
-        _dispatch(args,report,cli,guard,logs)
-        guard.ensure()
+    report['route']={'policy':'direct-only','alert':True}
+    guard=DirectGuard()
+    try:
+        with guard:
+            cli=cli_path()
+            guard.poll()
+            guard.ensure()
+            if args.command=='doctor':
+                import winpty
+                logged_in(cli)
+                report.update(logged_in=True,terminal_available=True)
+            else:
+                _dispatch(args,report,cli,guard)
+            guard.poll()
+            guard.ensure()
+    finally:
+        report['route']=dict(guard.report,policy='direct-only',samples=guard.count,alert=bool(guard.error))
 
 
 def terminal_present(cli,device_id,name):
@@ -170,7 +169,7 @@ def release_session(cli,device,name,report):
     report['terminal_release']='closed'
 
 
-def _connect(stack,cli,device,job,guard,logs,report):
+def _connect(stack,cli,device,job,guard,report):
     # The terminal handshake has no file operations. Never replay a submitted job.
     for attempt in (1,2):
         guard.ensure()
@@ -184,7 +183,6 @@ def _connect(stack,cli,device,job,guard,logs,report):
             attempt_stack.callback(release_session,cli,device,name,report)
             try:
                 peer=Remote(cli,device['id'],name)
-                peer.monitor_logs=logs
                 result=attempt_stack.enter_context(peer)
             except (EOFError,TimeoutError):
                 if attempt==2:raise
@@ -194,7 +192,7 @@ def _connect(stack,cli,device,job,guard,logs,report):
         time.sleep(1)
 
 
-def _dispatch(args,report,cli,guard,logs):
+def _dispatch(args,report,cli,guard):
     rows=devices(cli)
     guard.ensure()
     if args.command=='devices':
@@ -211,11 +209,11 @@ def _dispatch(args,report,cli,guard,logs):
     report.update(job=job,stage='connecting',disconnected=False)
     from wire import wire,peer_watch
     fast=getattr(args,'native_background',True)
-    report.update(transport='uu-native-background' if fast else 'uu-terminal',allow_uu_logs=logs)
+    report.update(transport='uu-native-background' if fast else 'uu-terminal')
     with exclusive(),contextlib.ExitStack() as stack:
-        peer=_connect(stack,cli,d,job,guard,logs,report)
+        peer=_connect(stack,cli,d,job,guard,report)
         guard.ensure()
-        remote_check=stack.enter_context(peer_watch(peer,logs,job,report))
+        remote_check=stack.enter_context(peer_watch(peer,job,report,args.timeout))
         def send(**kwargs):
             guard.poll()
             guard.ensure()
@@ -227,12 +225,21 @@ def _dispatch(args,report,cli,guard,logs):
                 def authorize():
                     check(resolve(devices(cli),d['id'])==d,'Device changed while preparing the panel')
                     remote_check()
-                return background.send(powershell(),d['name'],guard,authorize,report,args.timeout,**kwargs)
-            return wire(peer,guard,args.timeout,**kwargs)
-        try:
+                result=background.send(powershell(),d['name'],guard,authorize,report,args.timeout,**kwargs)
+            else:
+                result=wire(peer,guard,args.timeout,**kwargs)
+            guard.poll()
             guard.ensure()
             remote_check()
-            transfer(args.command,args.source,args.dest,peer.call,send,report)
+            return result
+        try:
+            guard.ensure()
+            def guarded_call(action,*a,**kw):
+                if action!='clean':
+                    guard.ensure()
+                    remote_check()
+                return peer.call(action,*a,**kw)
+            transfer(args.command,args.source,args.dest,guarded_call,send,report)
             remote_check()
             check(not report['cleanup_errors'],'Staging cleanup incomplete')
             if fast:check(report.get('panel_release')=='closed','Check the dedicated UU panel')
@@ -241,13 +248,12 @@ def _dispatch(args,report,cli,guard,logs):
             report['route']=dict(guard.report,samples=guard.count,alert=bool(guard.error))
         guard.ensure()
     check(report.get('terminal_release')=='closed','Check the UU terminal session')
-    if logs:check(report.get('peer_monitor_closed') is True,'Check the remote monitor')
+    check(report.get('peer_monitor_closed') is True,'Check the remote monitor')
     report['disconnected']=True
 
 
 def parser():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--allow-uu-logs',action='store_true',help='Monitor both TYTY endpoints, allow only two NetEase reporting hosts')
     commands=p.add_subparsers(dest='command',required=True)
     commands.add_parser('doctor')
     commands.add_parser('devices')

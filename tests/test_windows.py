@@ -21,7 +21,7 @@ class WindowsTests(unittest.TestCase):
                 dev=dict(name='lab',id='testA',online=True,platform='Windows')
                 stack.enter_context(patch('bridge.devices',return_value=[dev]))
                 stack.enter_context(patch('bridge.terminal_present',return_value=False))
-                result=bridge._connect(stack,'cli',dev,'a'*32,MagicMock(),True,report)
+                result=bridge._connect(stack,'cli',dev,'a'*32,MagicMock(),report)
                 self.assertIs(result,second.__enter__.return_value)
                 self.assertEqual(report['connection_attempts'],2)
                 self.assertNotEqual(remote.call_args_list[0],remote.call_args_list[1])
@@ -33,7 +33,7 @@ class WindowsTests(unittest.TestCase):
             guard=MagicMock()
             guard.ensure.side_effect=RuntimeError('blocked')
             with self.assertRaisesRegex(RuntimeError,'blocked'):
-                bridge._connect(stack,'cli','device','a'*32,guard,True,{})
+                bridge._connect(stack,'cli','device','a'*32,guard,{})
             remote.assert_not_called()
 
     def test_default_opens_native_panel(self):
