@@ -1,4 +1,4 @@
-"""Codex UU File Bridge. Native UU moves the bytes. Return compact JSON only."""
+"""Codex UU File Bridge. Terminal-only file transport. Return compact JSON only."""
 import argparse, contextlib, json, os, shutil, subprocess, sys, time, uuid
 from pathlib import Path
 from payload import operate, check
@@ -49,34 +49,6 @@ def resolve(rows,key,aliases=None):
     return d
 
 
-def native(options,guard=None):
-    env=os.environ.copy()
-    env['UU_BRIDGE_TASK']=json.dumps(options,ensure_ascii=True)
-    with subprocess.Popen([powershell(),'-NoLogo','-NonInteractive','-NoProfile','-File',str(HERE/'native.ps1')],
-                          stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env) as p:
-        try:
-            # Authorize exactly one send after the correct panel, paths and selection are ready.
-            import threading
-            timer=threading.Timer(90,p.kill)
-            timer.start()
-            try:
-                ready=p.stdout.readline().strip()
-            finally:
-                timer.cancel()
-            if ready!=('READY '+options['job']).encode():
-                if ready:raise RuntimeError('Unexpected panel handshake')
-                raise RuntimeError(p.stderr.read().decode('utf8','replace')[-1200:] or 'UU panel unavailable')
-            if guard:
-                guard.poll()
-                guard.ensure()
-            out,err=p.communicate(input=b'SEND\n',timeout=options.get('timeout',30)+15)
-            if p.returncode:
-                raise RuntimeError(err.decode('utf8','replace')[-1200:] or 'UU panel unavailable')
-            return json.loads(out.decode('utf-8-sig'))
-        finally:
-            if p.poll() is None:p.kill()
-
-
 @contextlib.contextmanager
 def exclusive():
     import msvcrt
@@ -102,9 +74,9 @@ def transfer(direction,src,dest,remote,ui,record):
         record.update(stage='prepared',wire_bytes=meta['size'],files=packed['files'],dirs=packed['dirs'],
                       destination=arrival['target'])
         ui_args=dict(source=packed['stage'],receive=arrival['stage'],direction=direction,job=job)
-        record.update(stage='native UI')
+        record.update(stage='transport')
         status=ui(**ui_args)
-        check(status['job']==job and status['state']=='4','UU task unconfirmed')
+        check(status['job']==job and status['state'] in ('4','verified-wire'),'UU task unconfirmed')
         record.update(stage='verifying',seconds=status['seconds'])
         receipt=receiver('deliver',job,dest=dest,**meta)
         check(receipt.get('verified') and receipt['tree']==meta['content'] and receipt['sha256']==meta['sha'],
@@ -122,7 +94,15 @@ def transfer(direction,src,dest,remote,ui,record):
 
 def run(args,report):
     direct_env()
-    report['route']=audit()
+    logs=getattr(args,'allow_uu_logs',False)
+    if logs:
+        from logged_route import Watch
+        pre=Watch()
+        pre.poll()
+        pre.ensure()
+        report['route']=pre.report
+    else:
+        report['route']=audit()
     cli=cli_path(args.cli)
     if args.command=='doctor':
         import winpty
@@ -141,18 +121,22 @@ def run(args,report):
         return
     job=uuid.uuid4().hex
     report.update(job=job,stage='connecting')
-    guard=DirectGuard()
-    with exclusive(), guard, Remote(cli,d['id'],'uuf-'+job[:12]) as peer:
-        report.update(remote_tyty_check='no TYTY or Mihomo process observed at session start')
-        guard.poll()
-        guard.ensure()
-        def ui(**kwargs):
-            check(resolve(devices(cli),d['id'])==d,'Device changed')
+    guard=Watch() if logs else DirectGuard()
+    from wire import wire,peer_watch
+    peer=Remote(cli,d['id'],'uuf-'+job[:12])
+    peer.monitor_logs=logs
+    report.update(transport='uu-terminal',allow_uu_logs=logs)
+    with exclusive(), guard, peer, peer_watch(peer,logs,job,report) as remote_check:
+        def send(**kwargs):
             guard.poll()
             guard.ensure()
-            return native(dict(device=d['name'],timeout=args.timeout,**kwargs),guard)
+            remote_check()
+            return wire(peer,guard,args.timeout,**kwargs)
         try:
-            transfer(args.command,args.source,args.dest,peer.call,ui,report)
+            guard.ensure()
+            remote_check()
+            transfer(args.command,args.source,args.dest,peer.call,send,report)
+            remote_check()
         finally:
             guard.poll()
             report['route']=dict(guard.report,samples=guard.count,alert=bool(guard.error))
@@ -161,6 +145,7 @@ def run(args,report):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--allow-uu-logs',action='store_true',help='Monitor both TYTY endpoints, allow only two NetEase reporting hosts')
     p.add_argument('--cli',help='Full path to uuyc-cli.exe')
     commands=p.add_subparsers(dest='command',required=True)
     commands.add_parser('doctor')

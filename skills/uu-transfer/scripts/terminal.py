@@ -42,7 +42,7 @@ class Term:
         if m[2]!='True':raise RuntimeError('Python missing on remote')
         self.host=m[1]
         self.line("$ufTy=@(Get-Process -Name Tyty,mihomo -ErrorAction SilentlyContinue).Count;Write-Output ('UF'+'ROUTE:'+$ufTy+';')")
-        if self.wait(r'UFROUTE:(\d+);')[1]!='0':
+        if self.wait(r'UFROUTE:(\d+);')[1]!='0' and not getattr(self,'monitor_logs',False):
             raise RuntimeError('TYTY or Mihomo detected on remote. Verify direct routing on that device first.')
     def close(self):
         if self.p.isalive():
@@ -107,19 +107,27 @@ class Remote(Term):
         raise ValueError(f'UU terminal frame integrity failure {var} {m[2]}/{len(data)}')
 
     def call(self,action,job,**kwargs):
-        data=encode(json.dumps(dict(action=action,job=job,**kwargs)).encode())
-        self.stage('ufargs',data)
+        # Capture the existing runner's output once. Fetch individual frames on demand.
         token=uuid.uuid4().hex[:8]
-        self.line("python.exe -I -u -c 'import zlib,sys,base64;exec(zlib.decompress(base64.b64decode(sys.argv[1])))' $ufcode $ufargs "+token)
-        pieces=[]
-        for i in range(256):
-            m=self.wait(r'UF([RE])'+token+r'_(\d+)(?::([A-Za-z0-9+/=]+))?;',1800 if not i else 15)
+        self.stage('ufargs',encode(json.dumps(dict(action=action,job=job,**kwargs)).encode()))
+        self.line("$ufreply=@(python.exe -I -u -c 'import zlib,sys,base64;exec(zlib.decompress(base64.b64decode(sys.argv[1])))' $ufcode $ufargs "+token+");Write-Output ('DONE'+'"+token+":'+$ufreply.Count+';')")
+        count=int(self.wait('DONE'+token+r':(\d+);',250)[1])
+        if not 1<count<100:raise RuntimeError('bad frame count '+str(count))
+        chunks=[]
+        for j in range(count):
+            for trial in range(3):
+                seed=uuid.uuid4().hex[:5]
+                self.line("Clear-Host;Write-Output ('R'+'"+seed+"!'+$ufreply["+str(j)+"])")
+                try:
+                    m=self.wait('R'+seed+'!UF([RE])'+token+r'_(\d+)(?::([A-Za-z0-9+/=]+))?;',2)
+                    if m[1]=='E' or int(m[2])==j:break
+                except TimeoutError:pass
+            else:raise RuntimeError('receipt failed '+str(j))
             if m[1]=='E':
-                body=''.join(pieces)
-                if len(body)!=int(m[2]):raise RuntimeError('incomplete receipt')
-                result=json.loads(base64.b64decode(body,validate=True))
-                if not result['ok']:raise RuntimeError('UU peer: '+result['error'])
+                s=''.join(chunks)
+                if len(s)!=int(m[2]):raise ValueError('incomplete reply')
+                result=json.loads(base64.b64decode(s,validate=True))
+                if not result['ok']:raise RuntimeError(result['error'])
                 return result['data']
-            if i!=int(m[2]):raise RuntimeError('out-of-order receipt')
-            pieces.append(m[3])
-        raise RuntimeError('receipt too large')
+            chunks.append(m[3])
+        raise ValueError('missing receipt')

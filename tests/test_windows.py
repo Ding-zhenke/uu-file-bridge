@@ -9,20 +9,12 @@ import direct
 
 @unittest.skipUnless(os.name=='nt','Windows only')
 class WindowsTests(unittest.TestCase):
-    def test_panel_handshake(self):
-        with tempfile.TemporaryDirectory() as tmp,patch.object(bridge,'HERE',Path(tmp)):
-            task={'job':uuid.uuid4().hex,'timeout':10}
-            script=Path(tmp)/'native.ps1'
-            script.write_text("""$cfg=$env:UU_BRIDGE_TASK|ConvertFrom-Json
-[Console]::WriteLine('READY '+$cfg.job)
-if([Console]::ReadLine() -cne 'SEND'){throw 'send missing'}
-[pscustomobject]@{job=$cfg.job;state='4';seconds=.1}|ConvertTo-Json -Compress
-""",encoding='utf-8-sig')
-            with patch('direct.audit',return_value={}):
-                self.assertEqual(bridge.native(task,direct.DirectGuard())['job'],task['job'])
-            with patch('direct.audit',side_effect=RuntimeError('proxy')):
-                with self.assertRaisesRegex(RuntimeError,'proxy'):
-                    bridge.native(task,direct.DirectGuard())
+    def test_transport_is_terminal_only(self):
+        import inspect
+        source=inspect.getsource(bridge.run)
+        self.assertIn('wire(peer,guard',source)
+        self.assertNotIn('native(',source)
+        self.assertNotIn('SetCursorPos',source)
 
     def test_real_powershell_frames(self):
         import socket
@@ -52,9 +44,9 @@ if([Console]::ReadLine() -cne 'SEND'){throw 'send missing'}
             (src/'样本.dat').write_bytes(os.urandom(8192))
             dest=Path(tmp)/'receive'
             dest.mkdir()
-            def queue_copy(source,receive,direction,job):
-                shutil.copyfile(next(Path(source).iterdir()),Path(receive)/('uuf-'+job+'.zip'))
-                return dict(job=job,state='4',seconds=.1)
+            def queue_copy(**options):
+                import wire
+                return wire.wire(peer,direct.DirectGuard(),90,**options)
             for direction in ['push','pull']:
                 record={'job':uuid.uuid4().hex}
                 dest2=dest/direction
