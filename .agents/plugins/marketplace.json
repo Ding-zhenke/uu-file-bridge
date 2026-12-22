@@ -1,0 +1,20 @@
+{
+  "name": "uu-file-bridge-local",
+  "interface": {
+    "displayName": "UU File Bridge"
+  },
+  "plugins": [
+    {
+      "name": "uu-file-bridge",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

@@ -1,0 +1,125 @@
+"""UU terminal adapter. Only the installed payload module and fixed job data go over this channel."""
+import base64, hashlib, json, queue, re, subprocess as sp, threading, time, uuid, zlib
+from pathlib import Path
+
+class Term:
+    def __init__(self,cli,dev,name):
+        from winpty import PtyProcess
+        self.cli=cli
+        self.dev=dev
+        self.name=name
+        self.p=PtyProcess.spawn([cli,'term','-d',self.dev,'new',name,'--shell','powershell'],dimensions=(32,180))
+        self.q=queue.Queue()
+        self.cache=''
+        threading.Thread(target=self.reader,daemon=True).start()
+    def reader(self):
+        try:
+            while True:
+                s=self.p.read(32768)
+                if s:self.q.put(s)
+        except Exception: self.q.put(None)
+    def send(self,s):
+        self.p.write(s)
+    def line(self,s):
+        self.send(s+'\r')
+    def wait(self,pat,timeout=30):
+        end=time.monotonic()+timeout
+        while True:
+            clean=re.sub(r'\x1b\][^\x07]*\x07|\x1b\[[0-9;?]*[ -/]*[@-~]','',self.cache).replace('\r','').replace('\b','')
+            m=re.search(pat,clean)
+            if m:
+                self.cache=clean[m.end():]
+                return m
+            if time.monotonic()>end: raise TimeoutError(pat)
+            try:s=self.q.get(timeout=max(.01,end-time.monotonic()))
+            except queue.Empty:raise TimeoutError(pat) from None
+            if s is None:raise EOFError('Disconnected')
+            self.cache=(self.cache+s)[-24000:]
+    def ready(self):
+        self.wait(r'PS\s*[A-Z]:\\[^\r\n>]*>',35)
+        self.line("Write-Output ('UUC'+'HECK:'+$env:COMPUTERNAME+':'+[bool](Get-Command python.exe -ErrorAction SilentlyContinue)+':'+$PSVersionTable.PSVersion.Major+':END')")
+        m=self.wait(r'UUCHECK:([\w-]+):(True|False):(\d+):END')
+        if m[2]!='True':raise RuntimeError('Python missing on remote')
+        self.host=m[1]
+        self.line("$ufTy=@(Get-Process -Name Tyty,mihomo -ErrorAction SilentlyContinue).Count;Write-Output ('UF'+'ROUTE:'+$ufTy+';')")
+        if self.wait(r'UFROUTE:(\d+);')[1]!='0':
+            raise RuntimeError('TYTY or Mihomo detected on remote. Verify direct routing on that device first.')
+    def close(self):
+        if self.p.isalive():
+            self.line('exit')
+            for _ in range(25):
+                if not self.p.isalive():break
+                time.sleep(.2)
+        if self.p.isalive():
+            sp.run([self.cli,'term','-d',self.dev,'kill',self.name],timeout=15,capture_output=True)
+        self.p.close()
+
+# The payload source is bundled locally. Paths are passed only as JSON data.
+RUNNER = """
+import base64,json,sys,time
+try:
+    args=json.loads(base64.b64decode(sys.argv[2]))
+    result={'ok':True,'data':operate(**args)}
+except Exception as ex:
+    result={'ok':False,'error':str(ex)[:240]}
+out=base64.b64encode(json.dumps(result).encode()).decode()
+for j in range(0,len(out),68):
+    print('UFR'+sys.argv[3]+'_'+str(j//68)+':'+out[j:j+68]+';',flush=True)
+    time.sleep(.055)
+print('UFE'+sys.argv[3]+'_'+str(len(out))+';',flush=True)
+"""
+
+def encode(data):
+    return base64.b64encode(data).decode('ascii')
+
+
+class Remote(Term):
+    def __enter__(self):
+        try:
+            self.ready()
+            src=Path(__file__).with_name('payload.py').read_bytes()+RUNNER.encode()
+            self.stage('ufcode',encode(zlib.compress(src)))
+            self.line("if ((Get-Command python.exe).Source -notmatch 'WindowsApps') {python.exe -I -c 'import sys;print(109876500+43+int(sys.version_info>=(3,9)))'}")
+            self.wait('109876544',15)
+            return self
+        except Exception:
+            self.close()
+            raise
+
+    def __exit__(self,*exc):
+        self.close()
+
+    def stage(self,var,data):
+        # No user path or device label is interpolated into a shell command.
+        if var not in ('ufcode','ufargs') or not re.fullmatch('[a-zA-Z0-9+/=]+',data):
+            raise ValueError('Invalid frame')
+        for trial in range(2):
+            self.line('$'+var+"=''")
+            for i in range(0,len(data),400):
+                self.line('$'+var+"+='"+data[i:i+400]+"'")
+                time.sleep(.12)
+            nonce=uuid.uuid4().hex[:6]
+            expected=hashlib.sha256(data.encode()).hexdigest()
+            self.line("$h=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::ASCII.GetBytes($"+var+"))).Replace('-','');Write-Output ('UF'+'"+nonce+":'+($h -eq '"+expected+"')+':'+$"+var+".Length+';')")
+            m=self.wait('UF'+nonce+r':(True|False):(\d+);',30)
+            if m[1]=='True':
+                return
+        raise ValueError(f'UU terminal frame integrity failure {var} {m[2]}/{len(data)}')
+
+    def call(self,action,job,**kwargs):
+        data=encode(json.dumps(dict(action=action,job=job,**kwargs)).encode())
+        self.stage('ufargs',data)
+        token=uuid.uuid4().hex[:8]
+        self.line("python.exe -I -u -c 'import zlib,sys,base64;exec(zlib.decompress(base64.b64decode(sys.argv[1])))' $ufcode $ufargs "+token)
+        pieces=[]
+        for i in range(256):
+            m=self.wait(r'UF([RE])'+token+r'_(\d+)(?::([A-Za-z0-9+/=]+))?;',1800 if not i else 15)
+            if m[1]=='E':
+                body=''.join(pieces)
+                if len(body)!=int(m[2]):raise RuntimeError('incomplete receipt')
+                result=json.loads(base64.b64decode(body,validate=True))
+                if not result['ok']:raise RuntimeError('UU peer: '+result['error'])
+                return result['data']
+            if i!=int(m[2]):raise RuntimeError('out-of-order receipt')
+            pieces.append(m[3])
+        raise RuntimeError('receipt too large')

@@ -1,0 +1,4 @@
+interface:
+  display_name: "UU 文件互传"
+  short_description: "用网易 UU 原生文件窗口双向传送 Windows 文件和文件夹并校验"
+  default_prompt: "使用 $uu-transfer 帮我查看在线设备并传送指定文件。"
