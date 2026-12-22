@@ -2,7 +2,9 @@
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 $cfg=$env:UU_BRIDGE_TASK|ConvertFrom-Json
 if($cfg.job -cnotmatch '^[0-9a-f]{32}$' -or !$cfg.device -or $cfg.direction -notin 'push','pull'){throw 'invalid job'}
-. "$PSScriptRoot\read.ps1" -device $cfg.device -OpenIfMissing
+$script:ownedPanel=[IntPtr]::Zero
+$script:openRequested=$false
+function Invoke-Transfer {
 . "$PSScriptRoot\panel.ps1"
 . "$PSScriptRoot\colors.ps1"
 Check-Window
@@ -65,3 +67,41 @@ while($clock.Elapsed.TotalSeconds -lt $cfg.timeout){
  Start-Sleep -Milliseconds 90
 }
 throw 'UU timeout. Check queue before retry.'
+}
+
+function Close-OwnedPanel {
+ if($script:ownedPanel -eq [IntPtr]::Zero){
+    if($script:openRequested){return 'unconfirmed'}
+    return 'not-opened'
+ }
+ $h=$script:ownedPanel
+ $a=$ae::FromHandle($h)
+ if($a.Current.ProcessId -ne $script:ownedProcess -or $a.Current.ClassName -notlike '*FileTransferMainWindow' -or !(Confirm-Target)){return 'unconfirmed'}
+ if([Quiet]::AppHits -or [Quiet]::IsIconic($h)){return 'preserved'}
+ $q=@(Desc $a|Where-Object {$_.Current.ClassName -like '*TransferListTableView'})
+ if($q.Count -ne 1){return 'unconfirmed'}
+ $grid=$q[0].GetCurrentPattern([Windows.Automation.GridPattern]::Pattern)
+ $count=$grid.Current.RowCount
+ for($i=0;$i -lt $count;$i++){
+    if($grid.GetItem($i,1).Current.Name -ne '4'){return 'busy'}
+ }
+ [uint32]$ownerId=0
+ [void][Quiet]::GetWindowThreadProcessId($h,[ref]$ownerId)
+ if($ownerId -ne $script:ownedProcess -or $grid.Current.RowCount -ne $count -or
+    [Quiet]::Hits -or [Quiet]::GetForegroundWindow() -eq $h -or !$a.Current.IsEnabled){return 'preserved'}
+ $res=[IntPtr]::Zero
+ if(![Quiet]::SendMessageTimeoutW($h,16,[IntPtr]::Zero,[IntPtr]::Zero,2,2000,[ref]$res)){return 'unconfirmed'}
+ foreach($i in 1..25){
+    Start-Sleep -Milliseconds 120
+    if(@(Find-Panel).Count -eq 0){return 'closed'}
+ }
+ return 'unconfirmed'
+}
+
+try {
+ . "$PSScriptRoot\read.ps1" -device $cfg.device -OpenIfMissing
+ Invoke-Transfer
+} finally {
+ try {$release=Close-OwnedPanel} catch {$release='unconfirmed'}
+ [Console]::Error.WriteLine('PANEL_RELEASE='+$release)
+}

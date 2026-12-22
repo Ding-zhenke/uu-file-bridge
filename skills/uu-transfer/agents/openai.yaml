@@ -1,4 +1,4 @@
 interface:
   display_name: "UU 文件互传"
-  short_description: "自动打开或复用 UU 文件传输面板，默认后台高速收发 Windows 文件和目录"
+  short_description: "使用当前 UU 登录高速互传，任务结束自动释放专属连接"
   default_prompt: "使用 $uu-transfer 帮我查看在线设备并传送指定文件。"

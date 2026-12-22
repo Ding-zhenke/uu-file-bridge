@@ -39,6 +39,7 @@ function Open-TransferPanel {
  if($entry.Count -ne 1 -or !$walker.GetParent($entry[0]).Current.IsEnabled){throw 'UU transfer entry unavailable'}
  if(@(Find-Panel).Count -gt 0){throw 'Panel appeared while preparing the transfer'}
  if(@(Find-HomeLabel $device '*DeviceInfoTitle').Count -ne 1){throw 'UU selected device changed'}
+ $script:openRequested=$true
  Target-Control $entry[0]
  foreach($i in 1..40){
     Start-Sleep -Milliseconds 300
@@ -47,6 +48,8 @@ function Open-TransferPanel {
     if($found.Count -eq 1){
        if($found[0].Current.ProcessId -ne $owner){throw 'Unexpected transfer window owner'}
        $ph=[IntPtr]$found[0].Current.NativeWindowHandle
+       $script:ownedPanel=$ph
+       $script:ownedProcess=$owner
        if([Quiet]::GetForegroundWindow() -eq $ph){throw 'New UU panel came to foreground. No transfer submitted.'}
        $ready=@(Desc $found[0]|Where-Object {$_.Current.ClassName -like '*FileListTableView'})
        if($ready.Count -eq 2){

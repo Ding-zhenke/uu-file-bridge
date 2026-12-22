@@ -48,7 +48,9 @@ function Confirm-Target {
  $labels=$a.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.PropertyCondition]::new($ae::NameProperty,[string]$device))
  return (@($labels|Where-Object {$walker.GetParent($_).Current.ClassName -like '*RemoteTitleWidget'}).Count -eq 1)
 }
-$ids=@(Get-Process -Name GameViewer|ForEach-Object Id)
+$session=(Get-Process -Id $PID).SessionId
+$ids=@(Get-Process -Name GameViewer|Where-Object {$_.SessionId -eq $session}|ForEach-Object Id)
+if($ids.Count -ne 1){throw 'Require one UU desktop client in this session'}
 function Get-UURoots {
  $ae::RootElement.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition)|Where-Object {$_.Current.ProcessId -in $ids}
 }
@@ -59,7 +61,8 @@ function Find-Panel {
 }
 $before=[Quiet]::GetForegroundWindow()
 $panel=@(Find-Panel)
-$panelAction='reused'
+if($OpenIfMissing -and $panel.Count){throw 'Existing transfer panel belongs to another task. Preserved.'}
+$panelAction='inspect'
 if(!$panel.Count -and $OpenIfMissing){
  . "$PSScriptRoot\open.ps1"
  $panel=@(Open-TransferPanel)
@@ -67,7 +70,7 @@ if(!$panel.Count -and $OpenIfMissing){
 }
 if($panel.Count -ne 1){throw 'One matching transfer window required'}
 $a=$panel[0]
-if($panelAction -eq 'reused'){[Quiet]::WatchApp($a.Current.ProcessId)}
+if($panelAction -eq 'inspect'){[Quiet]::WatchApp($a.Current.ProcessId)}
 $h=[IntPtr]$a.Current.NativeWindowHandle
 $all=@(Desc $a)
 $edits=@($all|Where-Object {$_.Current.ClassName -eq 'QLineEdit'} |Sort-Object {$_.Current.BoundingRectangle.X})

@@ -51,14 +51,14 @@ class Term:
         if self.wait(r'UFROUTE:(\d+);')[1]!='0' and not getattr(self,'monitor_logs',False):
             raise RuntimeError('TYTY or Mihomo detected on remote. Verify direct routing on that device first.')
     def close(self):
-        if self.p.isalive():
-            self.line('exit')
-            for _ in range(25):
-                if not self.p.isalive():break
-                time.sleep(.2)
-        if self.p.isalive():
-            sp.run([self.cli,'term','-d',self.dev,'kill',self.name],timeout=15,capture_output=True)
-        self.p.close()
+        try:
+            if self.p.isalive():
+                self.line('exit')
+                for _ in range(25):
+                    if not self.p.isalive():break
+                    time.sleep(.2)
+        finally:
+            self.p.close(force=True)
 
 # The payload source is bundled locally. Paths are passed only as JSON data.
 RUNNER = """
@@ -88,7 +88,7 @@ class Remote(Term):
             self.line("if ((Get-Command python.exe).Source -notmatch 'WindowsApps') {python.exe -I -c 'import sys;print(109876500+43+int(sys.version_info>=(3,9)))'}")
             self.wait('109876544',15)
             return self
-        except Exception:
+        except BaseException:
             self.close()
             raise
 

@@ -18,7 +18,10 @@ class WindowsTests(unittest.TestCase):
                 first.__enter__.side_effect=failure()
                 remote.side_effect=[first,second]
                 report={}
-                result=bridge._connect(stack,'cli','device','a'*32,MagicMock(),True,report)
+                dev=dict(name='lab',id='testA',online=True,platform='Windows')
+                stack.enter_context(patch('bridge.devices',return_value=[dev]))
+                stack.enter_context(patch('bridge.terminal_present',return_value=False))
+                result=bridge._connect(stack,'cli',dev,'a'*32,MagicMock(),True,report)
                 self.assertIs(result,second.__enter__.return_value)
                 self.assertEqual(report['connection_attempts'],2)
                 self.assertNotEqual(remote.call_args_list[0],remote.call_args_list[1])
@@ -55,7 +58,7 @@ class WindowsTests(unittest.TestCase):
         for path in scripts:
             source=path.read_text(encoding='utf-8-sig')
             self.assertNotRegex(source,re.compile(r'SetCursorPos|mouse_event|keybd_event|SendInput|SetForegroundWindow|SetFocus|AttachThreadInput|ShowWindow|Clipboard|SendKeys|SwitchToThisWindow|SetActiveWindow|\.SetValue\(',re.I))
-            self.assertNotIn('SAMPLE-TEST-HOST',source)
+            self.assertNotRegex(source,r'(?i)\b[A-Z]{2,12}-\d{8}[A-Z]{3,8}\b')
 
     def test_real_powershell_frames(self):
         import socket
