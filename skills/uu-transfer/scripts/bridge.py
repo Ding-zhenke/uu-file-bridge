@@ -1,4 +1,4 @@
-"""Codex UU File Bridge. Terminal transport or optional native background transfer."""
+"""Codex UU File Bridge. Native background transfer with explicit terminal mode."""
 import argparse, contextlib, json, os, shutil, subprocess, sys, time, uuid
 from pathlib import Path
 from payload import operate, check
@@ -108,7 +108,28 @@ def run(args,report):
         import winpty
         report.update(cli=cli,terminal_available=True)
         return
+    with (pre if logs else DirectGuard()) as guard:
+        _dispatch(args,report,cli,guard,logs)
+        guard.ensure()
+
+
+def _connect(stack,cli,device_id,job,guard,logs,report):
+    # The terminal handshake has no file operations. Never replay a submitted job.
+    for attempt in (1,2):
+        guard.ensure()
+        report['connection_attempts']=attempt
+        peer=Remote(cli,device_id,'uuf-'+job[:12]+'-'+str(attempt))
+        peer.monitor_logs=logs
+        try:
+            return stack.enter_context(peer)
+        except (EOFError,TimeoutError):
+            if attempt==2:raise
+            time.sleep(1)
+
+
+def _dispatch(args,report,cli,guard,logs):
     rows=devices(cli)
+    guard.ensure()
     if args.command=='devices':
         report.update(devices=rows)
         return
@@ -121,13 +142,13 @@ def run(args,report):
         return
     job=uuid.uuid4().hex
     report.update(job=job,stage='connecting')
-    guard=Watch() if logs else DirectGuard()
     from wire import wire,peer_watch
-    peer=Remote(cli,d['id'],'uuf-'+job[:12])
-    peer.monitor_logs=logs
-    fast=args.native_background
+    fast=getattr(args,'native_background',True)
     report.update(transport='uu-native-background' if fast else 'uu-terminal',allow_uu_logs=logs)
-    with exclusive(), guard, peer, peer_watch(peer,logs,job,report) as remote_check:
+    with exclusive(),contextlib.ExitStack() as stack:
+        peer=_connect(stack,cli,d['id'],job,guard,logs,report)
+        guard.ensure()
+        remote_check=stack.enter_context(peer_watch(peer,logs,job,report))
         def send(**kwargs):
             guard.poll()
             guard.ensure()
@@ -148,7 +169,7 @@ def run(args,report):
         guard.ensure()
 
 
-def main():
+def parser():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--allow-uu-logs',action='store_true',help='Monitor both TYTY endpoints, allow only two NetEase reporting hosts')
     p.add_argument('--cli',help='Full path to uuyc-cli.exe')
@@ -159,12 +180,19 @@ def main():
         sub=commands.add_parser(name)
         sub.add_argument('--device',required=True)
         if name!='plan':
-            sub.add_argument('--native-background',action='store_true',
-                             help='Use a matching UU transfer panel already open in the background')
+            mode=sub.add_mutually_exclusive_group()
+            mode.add_argument('--native-background',action='store_true',default=True,
+                              help='Open or reuse the matching UU transfer panel in the background (default)')
+            mode.add_argument('--terminal',dest='native_background',action='store_false',
+                              help='Use the slower UU terminal only, without accessing any windows')
             sub.add_argument('--source',required=True,help='Absolute path to a file or folder')
             sub.add_argument('--dest',required=True,help='Existing receiving directory')
             sub.add_argument('--timeout',type=int,default=3600)
-    args=p.parse_args()
+    return p
+
+
+def main():
+    args=parser().parse_args()
     report={}
     try:
         check(10<=getattr(args,'timeout',30)<=86400,'timeout outside 10..86400')

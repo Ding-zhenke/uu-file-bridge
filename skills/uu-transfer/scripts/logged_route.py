@@ -44,7 +44,9 @@ class Watch:
         rows=list(tcp())
         ports=self.ports|{s for i,state,s,r,loop in rows if state==2 and i in proxy}
         hits={s for i,state,s,r,loop in rows if i in apps and loop and r in ports}
-        for trial in range(38):
+        # TCP establishment can precede publication of a matching proxy entry.
+        # Require positive classification before returning from this sample.
+        for trial in range(80):
             for item in read('connections')['connections']:
                 m=item['metadata']
                 h=(m.get('host') or '').lower().rstrip('.')
@@ -59,7 +61,8 @@ class Watch:
             if not unknown:break
             time.sleep(.04)
         if unknown:
-            raise RuntimeError('unclassified proxy connection')
+            detail=next((self.identities[i],state,s) for i,state,s,r,loop in rows if s in unknown and i in apps)
+            raise RuntimeError('unclassified proxy %s state=%d port=%d'%detail)
         self.count+=1
         self.report=dict(samples=self.count,logs=len(self.used),tun=False)
     def poll(self):
@@ -69,7 +72,7 @@ class Watch:
     def ensure(self):
         if self.error:raise RuntimeError(self.error)
     def loop(self):
-        while not self.end.wait(.13):
+        while not self.end.wait(.045):
             self.poll()
     def __enter__(self):
         self.poll()

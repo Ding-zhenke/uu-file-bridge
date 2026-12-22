@@ -2,12 +2,11 @@
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 $cfg=$env:UU_BRIDGE_TASK|ConvertFrom-Json
 if($cfg.job -cnotmatch '^[0-9a-f]{32}$' -or !$cfg.device -or $cfg.direction -notin 'push','pull'){throw 'invalid job'}
-. "$PSScriptRoot\read.ps1" -device $cfg.device
+. "$PSScriptRoot\read.ps1" -device $cfg.device -OpenIfMissing
 . "$PSScriptRoot\panel.ps1"
 . "$PSScriptRoot\colors.ps1"
 Check-Window
 [Quiet]::Start($h)
-$before=[Quiet]::GetForegroundWindow()
 $from=if($cfg.direction -eq 'push'){0}else{1}
 $to=1-$from
 $wire='uuf-'+$cfg.job+'.zip'
@@ -58,7 +57,7 @@ while($clock.Elapsed.TotalSeconds -lt $cfg.timeout){
   if($status -eq '4'){
    $seconds=[math]::Round($clock.Elapsed.TotalSeconds,5)
    if(!$jobs.GetItem($idx,4).Current.Name.Contains($cfg.job) -or !$jobs.GetItem($idx,3).Current.Name.Contains($wire)){throw 'Queue path mismatch'}
-   [pscustomobject]@{job=$cfg.job;state=$status;seconds=$seconds;foregroundSame=($before -eq [Quiet]::GetForegroundWindow());foregroundChanges=[int]$script:changed;cursorChanges=[int]$script:delta;panelForegroundSamples=[Quiet]::Hits;foregroundSamples=[Quiet]::Samples}|ConvertTo-Json -Compress
+   [pscustomobject]@{job=$cfg.job;state=$status;seconds=$seconds;panelAction=$panelAction;foregroundSame=($before -eq [Quiet]::GetForegroundWindow());foregroundChanges=[int]$script:changed;cursorChanges=[int]$script:delta;panelForegroundSamples=[Quiet]::Hits;foregroundSamples=[Quiet]::Samples;uuForegroundSamples=[Quiet]::AppHits;uuSamples=[Quiet]::AppSamples}|ConvertTo-Json -Compress
    return
   }
   if($status -match '失败|取消|异常|错误|^([5-9]|[1-9][0-9]+)$'){throw "Unexpected UU transfer status $status"}

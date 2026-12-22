@@ -36,7 +36,13 @@ class Term:
             if s is None:raise EOFError('Disconnected')
             self.cache=(self.cache+s)[-24000:]
     def ready(self):
-        self.wait(r'PS\s*[A-Z]:\\[^\r\n>]*>',35)
+        try:
+            self.wait(r'PS\s*[A-Z]:\\[^\r\n>]*>',12)
+        except TimeoutError:
+            # A redraw can swallow the first prompt. Request a new one in this session only.
+            self.line('')
+            try:self.wait(r'PS\s*[A-Z]:\\[^\r\n>]*>',25)
+            except TimeoutError:raise TimeoutError('UU terminal prompt unavailable before staging') from None
         self.line("Write-Output ('UUC'+'HECK:'+$env:COMPUTERNAME+':'+[bool](Get-Command python.exe -ErrorAction SilentlyContinue)+':'+$PSVersionTable.PSVersion.Major+':END')")
         m=self.wait(r'UUCHECK:([\w-]+):(True|False):(\d+):END')
         if m[2]!='True':raise RuntimeError('Python missing on remote')

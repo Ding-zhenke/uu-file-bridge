@@ -1,4 +1,4 @@
-"""Use window-local messages only. Requires the matching UU panel already open in the background."""
+"""Open or reuse a UU panel through window-local messages, without global input."""
 import json,os,subprocess,threading
 from pathlib import Path
 
@@ -9,7 +9,7 @@ def send(shell,device,guard,remote_check,report,timeout,**task):
     with subprocess.Popen([shell,'-NoLogo','-NonInteractive','-NoProfile','-File',str(script)],
                           stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
                           creationflags=subprocess.CREATE_NO_WINDOW,env=env) as p:
-        alarm=threading.Timer(55,p.kill)
+        alarm=threading.Timer(85,p.kill)
         try:
             alarm.start()
             ready=p.stdout.readline().strip()

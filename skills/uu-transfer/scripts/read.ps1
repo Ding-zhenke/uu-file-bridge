@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory=$true)][string]$device)
+﻿param([Parameter(Mandatory=$true)][string]$device,[switch]$OpenIfMissing)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
 Add-Type -AssemblyName System.Drawing
@@ -9,12 +9,23 @@ public static class Quiet {
  private static System.Threading.Timer sample;
  private static int n, hits;
  private static IntPtr panel;
+ private static int appSamples, appHits;
+ public static void WatchApp(uint process){
+    sample=new System.Threading.Timer(_=>{
+       IntPtr front=GetForegroundWindow();
+       uint owner;
+       GetWindowThreadProcessId(front,out owner);
+       System.Threading.Interlocked.Increment(ref appSamples);
+       if(owner==process)System.Threading.Interlocked.Increment(ref appHits);
+       if(panel==IntPtr.Zero)return;
+       System.Threading.Interlocked.Increment(ref n);
+       if(front==panel)System.Threading.Interlocked.Increment(ref hits);
+    },null,0,12);
+ }
+ public static int AppSamples {get{return appSamples;}}
+ public static int AppHits {get{return appHits;}}
  public static void Start(IntPtr h){
     panel=h;
-    sample=new System.Threading.Timer(_=>{
-       System.Threading.Interlocked.Increment(ref n);
-       if(GetForegroundWindow()==panel)System.Threading.Interlocked.Increment(ref hits);
-    },null,0,12);
  }
  public static int Samples {get{return n;}}
  public static int Hits {get{return hits;}}
@@ -38,9 +49,25 @@ function Confirm-Target {
  return (@($labels|Where-Object {$walker.GetParent($_).Current.ClassName -like '*RemoteTitleWidget'}).Count -eq 1)
 }
 $ids=@(Get-Process -Name GameViewer|ForEach-Object Id)
-$panel=@($ae::RootElement.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition)|Where-Object {$_.Current.ProcessId -in $ids -and $_.Current.ClassName -like '*FileTransferMainWindow'}|Where-Object {$a=$_;Confirm-Target})
-if($panel.Count -ne 1){throw 'One matching open transfer window required'}
+function Get-UURoots {
+ $ae::RootElement.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition)|Where-Object {$_.Current.ProcessId -in $ids}
+}
+function Find-Panel {
+ foreach($a in (Get-UURoots)){
+  if($a.Current.ClassName -like '*FileTransferMainWindow' -and (Confirm-Target)){$a}
+ }
+}
+$before=[Quiet]::GetForegroundWindow()
+$panel=@(Find-Panel)
+$panelAction='reused'
+if(!$panel.Count -and $OpenIfMissing){
+ . "$PSScriptRoot\open.ps1"
+ $panel=@(Open-TransferPanel)
+ $panelAction='opened'
+}
+if($panel.Count -ne 1){throw 'One matching transfer window required'}
 $a=$panel[0]
+if($panelAction -eq 'reused'){[Quiet]::WatchApp($a.Current.ProcessId)}
 $h=[IntPtr]$a.Current.NativeWindowHandle
 $all=@(Desc $a)
 $edits=@($all|Where-Object {$_.Current.ClassName -eq 'QLineEdit'} |Sort-Object {$_.Current.BoundingRectangle.X})

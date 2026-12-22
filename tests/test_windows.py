@@ -9,9 +9,39 @@ import direct
 
 @unittest.skipUnless(os.name=='nt','Windows only')
 class WindowsTests(unittest.TestCase):
-    def test_default_uses_terminal(self):
+    def test_retry_is_limited_to_handshake(self):
+        from contextlib import ExitStack
+        from unittest.mock import MagicMock
+        for failure in (EOFError,TimeoutError):
+            with patch('bridge.Remote') as remote,patch('bridge.time.sleep'),ExitStack() as stack:
+                first,second=MagicMock(),MagicMock()
+                first.__enter__.side_effect=failure()
+                remote.side_effect=[first,second]
+                report={}
+                result=bridge._connect(stack,'cli','device','a'*32,MagicMock(),True,report)
+                self.assertIs(result,second.__enter__.return_value)
+                self.assertEqual(report['connection_attempts'],2)
+                self.assertNotEqual(remote.call_args_list[0],remote.call_args_list[1])
+
+    def test_guard_failure_blocks_connection(self):
+        from contextlib import ExitStack
+        from unittest.mock import MagicMock
+        with patch('bridge.Remote') as remote,ExitStack() as stack:
+            guard=MagicMock()
+            guard.ensure.side_effect=RuntimeError('blocked')
+            with self.assertRaisesRegex(RuntimeError,'blocked'):
+                bridge._connect(stack,'cli','device','a'*32,guard,True,{})
+            remote.assert_not_called()
+
+    def test_default_opens_native_panel(self):
+        for action in ('push','pull'):
+            base=[action,'--device','lab','--source',r'C:\src','--dest',r'D:\dest']
+            for mode,want in [([],True),(['--native-background'],True),(['--terminal'],False)]:
+                self.assertEqual(bridge.parser().parse_args(base+mode).native_background,want)
+
+    def test_transports_are_separate(self):
         import inspect
-        source=inspect.getsource(bridge.run)
+        source=inspect.getsource(bridge._dispatch)
         self.assertIn('wire(peer,guard',source)
         self.assertNotIn('native(',source)
         self.assertNotIn('SetCursorPos',source)
