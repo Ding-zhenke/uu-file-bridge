@@ -4,3 +4,8 @@ __pycache__/
 *.log
 *.zip
 aliases.json
+*.exe
+*.pdb
+*.jsonl
+.env
+.env.*

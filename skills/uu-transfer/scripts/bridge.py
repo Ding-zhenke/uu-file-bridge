@@ -38,7 +38,8 @@ def cli_path():
 
 def query(cli,*args):
     try:
-        result=subprocess.run([cli,*args,'--json'],capture_output=True,timeout=30)
+        limit=65 if args[0]=='term' and args[-1]=='ls' else 30
+        result=subprocess.run([cli,*args,'--json'],capture_output=True,timeout=limit)
     except subprocess.TimeoutExpired:
         raise TimeoutError('UU desktop request timed out') from None
     if result.returncode==127 and args[0]=='term':
@@ -128,6 +129,9 @@ def transfer(direction,src,dest,remote,ui,record):
 
 def run(args,report):
     direct_env()
+    if args.command=='route-check':
+        import route_check
+        return route_check.run(args,report)
     report['route']={'policy':'direct-only','alert':True}
     guard=DirectGuard()
     try:
@@ -257,6 +261,10 @@ def parser():
     commands=p.add_subparsers(dest='command',required=True)
     commands.add_parser('doctor')
     commands.add_parser('devices')
+    diag=commands.add_parser('route-check',help='Check local UU isolation prerequisites without activating any filter')
+    diag.add_argument('--activate',action='store_true',help='Request temporary local WFP rules (Windows UAC)')
+    diag.add_argument('--device',help='Exact online Windows device to verify with --activate')
+    diag.add_argument('--peer',action='store_true',help='Include an authorized read-only remote check with --activate')
     for name in ('plan','push','pull'):
         sub=commands.add_parser(name)
         sub.add_argument('--device',required=True)
