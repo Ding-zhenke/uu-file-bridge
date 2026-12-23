@@ -12,12 +12,14 @@ function Open-TransferPanel {
  $a=$mainWindows[0]
  $h=[IntPtr]$a.Current.NativeWindowHandle
  $owner=$a.Current.ProcessId
+ Add-Type -Path (Join-Path $PSScriptRoot 'PanelGuard.cs')
+ $script:panelGuard=[PanelGuard]::new($h,[uint32]$owner,'文件传输')
  [Quiet]::WatchApp($owner)
  . "$PSScriptRoot\panel.ps1"
  function Check-Window {
     [uint32]$current=0
     [void][Quiet]::GetWindowThreadProcessId($h,[ref]$current)
-    if($current -ne $owner -or $a.Current.ClassName -notlike '*HomePageMainWindow' -or
+    if(!$script:panelGuard.Healthy -or [Quiet]::AppHits -or $current -ne $owner -or $a.Current.ClassName -notlike '*HomePageMainWindow' -or
        [Quiet]::GetForegroundWindow() -eq $h -or [Quiet]::IsIconic($h) -or !$a.Current.IsEnabled){
         throw 'UU home must be available in the background'
     }
@@ -39,6 +41,8 @@ function Open-TransferPanel {
  if($entry.Count -ne 1 -or !$walker.GetParent($entry[0]).Current.IsEnabled){throw 'UU transfer entry unavailable'}
  if(@(Find-Panel).Count -gt 0){throw 'Panel appeared while preparing the transfer'}
  if(@(Find-HomeLabel $device '*DeviceInfoTitle').Count -ne 1){throw 'UU selected device changed'}
+ Check-Window
+ $script:panelGuard.Arm()
  $script:openRequested=$true
  Target-Control $entry[0]
  foreach($i in 1..40){
@@ -50,10 +54,11 @@ function Open-TransferPanel {
        $ph=[IntPtr]$found[0].Current.NativeWindowHandle
        $script:ownedPanel=$ph
        $script:ownedProcess=$owner
-       if([Quiet]::GetForegroundWindow() -eq $ph){throw 'New UU panel came to foreground. No transfer submitted.'}
+       if([Quiet]::GetForegroundWindow() -eq $ph -or !$script:panelGuard.Healthy){throw 'UU foreground change. No transfer submitted.'}
        $ready=@(Desc $found[0]|Where-Object {$_.Current.ClassName -like '*FileListTableView'})
        if($ready.Count -eq 2){
            Start-Sleep -Milliseconds 650
+           if(!$script:panelGuard.Protects($ph)){throw 'UU panel protection unavailable. No transfer submitted.'}
            return $found[0]
        }
     }

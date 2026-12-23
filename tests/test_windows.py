@@ -53,7 +53,7 @@ class WindowsTests(unittest.TestCase):
 
     def test_panel_no_desktop_input(self):
         import re
-        scripts=sorted(bridge.HERE.glob('*.ps1'))
+        scripts=sorted(bridge.HERE.glob('*.ps1'))+[bridge.HERE/'PanelGuard.cs']
         self.assertGreaterEqual(len(scripts),4)
         for path in scripts:
             source=path.read_text(encoding='utf-8-sig')

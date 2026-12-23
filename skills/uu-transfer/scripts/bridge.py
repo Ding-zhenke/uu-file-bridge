@@ -129,14 +129,24 @@ def transfer(direction,src,dest,remote,ui,record):
 
 def run(args,report):
     direct_env()
-    if args.command=='route-check':
+    if args.command in ('route-check','local-policy'):
         import route_check
+        if args.command=='local-policy':
+            return route_check.manage(args.action,report,args.confirm_install)
         return route_check.run(args,report)
     report['route']={'policy':'direct-only','alert':True}
-    guard=DirectGuard()
-    try:
-        with guard:
+    import direct
+    with contextlib.ExitStack() as stack:
+        try:
+            direct.system_check()
+        except direct.ManualProxy:
+            import route_check
+            report['local_isolation']={}
+            cli,guard=stack.enter_context(route_check.guarded_client(report['local_isolation'],False,verify=True))
+        else:
+            guard=stack.enter_context(DirectGuard())
             cli=cli_path()
+        try:
             guard.poll()
             guard.ensure()
             if args.command=='doctor':
@@ -147,8 +157,8 @@ def run(args,report):
                 _dispatch(args,report,cli,guard)
             guard.poll()
             guard.ensure()
-    finally:
-        report['route']=dict(guard.report,policy='direct-only',samples=guard.count,alert=bool(guard.error))
+        finally:
+            report['route']=dict(guard.report,policy='direct-only',samples=guard.count,alert=bool(guard.error))
 
 
 def terminal_present(cli,device_id,name):
@@ -187,6 +197,7 @@ def _connect(stack,cli,device,job,guard,report):
             attempt_stack.callback(release_session,cli,device,name,report)
             try:
                 peer=Remote(cli,device['id'],name)
+                peer.check_peer=report.get('check_peer',False)
                 result=attempt_stack.enter_context(peer)
             except (EOFError,TimeoutError):
                 if attempt==2:raise
@@ -210,14 +221,14 @@ def _dispatch(args,report,cli,guard):
         report.update(online=True,platform=d['platform'])
         return
     job=uuid.uuid4().hex
-    report.update(job=job,stage='connecting',disconnected=False)
+    report.update(job=job,stage='connecting',disconnected=False,check_peer=args.check_peer)
     from wire import wire,peer_watch
     fast=getattr(args,'native_background',True)
     report.update(transport='uu-native-background' if fast else 'uu-terminal')
     with exclusive(),contextlib.ExitStack() as stack:
         peer=_connect(stack,cli,d,job,guard,report)
         guard.ensure()
-        remote_check=stack.enter_context(peer_watch(peer,job,report,args.timeout))
+        remote_check=stack.enter_context(peer_watch(peer,job,report,args.timeout)) if args.check_peer else guard.ensure
         def send(**kwargs):
             guard.poll()
             guard.ensure()
@@ -252,7 +263,7 @@ def _dispatch(args,report,cli,guard):
             report['route']=dict(guard.report,samples=guard.count,alert=bool(guard.error))
         guard.ensure()
     check(report.get('terminal_release')=='closed','Check the UU terminal session')
-    check(report.get('peer_monitor_closed') is True,'Check the remote monitor')
+    if args.check_peer:check(report.get('peer_monitor_closed') is True,'Check the remote monitor')
     report['disconnected']=True
 
 
@@ -261,6 +272,9 @@ def parser():
     commands=p.add_subparsers(dest='command',required=True)
     commands.add_parser('doctor')
     commands.add_parser('devices')
+    policy=commands.add_parser('local-policy',help='One-time local setup from an administrator shell')
+    policy.add_argument('action',choices=('install','remove'))
+    policy.add_argument('--confirm-install',action='store_true',help='Request one Windows prompt for installation only')
     diag=commands.add_parser('route-check',help='Check local UU isolation prerequisites without activating any filter')
     diag.add_argument('--activate',action='store_true',help='Request temporary local WFP rules (Windows UAC)')
     diag.add_argument('--device',help='Exact online Windows device to verify with --activate')
@@ -269,6 +283,7 @@ def parser():
         sub=commands.add_parser(name)
         sub.add_argument('--device',required=True)
         if name!='plan':
+            sub.add_argument('--check-peer',action='store_true',help='Also require a verified direct remote route')
             mode=sub.add_mutually_exclusive_group()
             mode.add_argument('--native-background',action='store_true',default=True,
                               help='Open a dedicated UU transfer panel in the background (default)')

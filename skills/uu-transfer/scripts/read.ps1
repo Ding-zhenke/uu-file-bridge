@@ -82,6 +82,7 @@ $grids=@($tables|ForEach-Object {$_.GetCurrentPattern([Windows.Automation.GridPa
 $jobs=$queue[0].GetCurrentPattern([Windows.Automation.GridPattern]::Pattern)
 function Read-PathBox($i){$edits[$i].GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value}
 function Check-Window {
+ if($script:panelGuard -and (!$script:panelGuard.Protects($h) -or [Quiet]::AppHits)){throw 'Background protection interrupted'}
  if([Quiet]::Hits -gt 0 -or [Quiet]::GetForegroundWindow() -eq $h -or [Quiet]::IsIconic($h) -or !(Confirm-Target)){throw 'Panel must be open, in background, and match the device'}
 }
 function State {

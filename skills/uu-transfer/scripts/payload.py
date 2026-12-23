@@ -115,12 +115,20 @@ def operate(action,job,**k):
             z.unlink()
         stage.rmdir()
         return not stage.exists()
-    check(action in ('reserve','deliver'),'unknown operation')
+    check(action in ('reserve','deliver','confirm'),'unknown operation')
     dest=absolute(k['dest'])
     target=dest/part(k['name'])
     check(dest.is_dir(),'destination must be an existing directory')
-    check(not os.path.lexists(target),'destination already exists')
     stage=work(job,'in')
+    if action=='confirm':
+        # A lost reply must never repeat a rename, extraction or send.
+        plain(stage)
+        z=stage/wire
+        check(plain(z).st_size==k['size'] and sha(z)==k['sha'],'archive size or hash mismatch')
+        check(os.path.lexists(target) and summary(manifest(target))==k['content'],
+              'delivered content verification failed')
+        return dict(path=str(target),verified=True,sha256=k['sha'],tree=k['content'])
+    check(not os.path.lexists(target),'destination already exists')
     if action=='reserve':
         stage.mkdir()
         return dict(stage=str(stage),target=str(target))

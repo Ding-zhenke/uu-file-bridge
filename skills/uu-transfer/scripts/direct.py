@@ -4,6 +4,7 @@ import ipaddress
 import json
 import os
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -25,25 +26,38 @@ def direct_env():
     os.environ['NO_PROXY']='*'
 
 
+class ManualProxy(RuntimeError):
+    pass
+
+
 def require_clean(manual,pac,auto,winhttp):
-    if manual:raise RuntimeError('Direct only: Windows system proxy enabled')
+    if manual:raise ManualProxy('Direct only: Windows system proxy enabled')
     if pac or auto:raise RuntimeError('Direct only: PAC or automatic proxy discovery enabled')
     if winhttp:raise RuntimeError('Direct only: WinHTTP proxy enabled')
 
 
-def system_check():
+def protected_endpoint(value,allowed):
+    if not allowed or not isinstance(value,str):return False
+    scheme,sep,addr=value.casefold().partition('://')
+    if not sep:return scheme in allowed
+    return scheme in ('http','https','socks','socks5','socks5h') and addr.removesuffix('/') in allowed
+
+
+def system_check(allowed=()):
     import winreg
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER,r'Software\Microsoft\Windows\CurrentVersion\Internet Settings') as key:
         def value(name):
             try:return winreg.QueryValueEx(key,name)[0]
             except FileNotFoundError:return None
-        require_clean(value('ProxyEnable'),value('AutoConfigURL'),value('AutoDetect'),False)
+        require_clean(value('ProxyEnable') and value('ProxyServer') not in allowed,
+                      value('AutoConfigURL'),value('AutoDetect'),False)
     for hive,path in [(winreg.HKEY_CURRENT_USER,'Environment'),
                       (winreg.HKEY_LOCAL_MACHINE,r'SYSTEM\CurrentControlSet\Control\Session Manager\Environment')]:
         with winreg.OpenKey(hive,path) as key:
             for i in range(winreg.QueryInfoKey(key)[1]):
                 name,val,_=winreg.EnumValue(key,i)
-                if proxy_key(name) and val:raise RuntimeError('Direct only: persistent proxy environment detected')
+                if proxy_key(name) and val and not protected_endpoint(val,allowed):
+                    raise RuntimeError('Direct only: persistent proxy environment detected')
     # WinINet's effective connection settings include automatic detection and VPN profiles.
     class User(ctypes.Structure):
         _fields_=[('auto',ctypes.c_int),('pac',ctypes.c_void_p),('proxy',ctypes.c_void_p),('bypass',ctypes.c_void_p)]
@@ -56,10 +70,53 @@ def system_check():
             raise RuntimeError('Cannot verify active user proxy settings')
         if not api.WinHttpGetDefaultProxyConfiguration(ctypes.byref(machine)):
             raise RuntimeError('Cannot verify WinHTTP default settings')
-        require_clean(user.proxy,user.pac,user.auto,machine.access!=1 or machine.proxy)
+        def known(pointer):
+            return bool(pointer and allowed and ctypes.wstring_at(pointer) in allowed)
+        require_clean(user.proxy and not known(user.proxy),user.pac,user.auto,
+                      not ((machine.access==1 and not machine.proxy) or
+                           (machine.access==3 and known(machine.proxy))))
     finally:
         for p in (user.pac,user.proxy,user.bypass,machine.proxy,machine.bypass):
             if p:ctypes.windll.kernel32.GlobalFree(ctypes.c_void_p(p))
+
+
+def legacy_settings():
+    import winreg
+    key=r'SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\Connections'
+    for view in (winreg.KEY_WOW64_32KEY,winreg.KEY_WOW64_64KEY):
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,key,0,winreg.KEY_READ|view) as k:
+                data,kind=winreg.QueryValueEx(k,'WinHttpSettings')
+        except FileNotFoundError:
+            continue
+        if kind!=winreg.REG_BINARY or len(data)<12 or int.from_bytes(data[8:12],'little')!=1:
+            raise RuntimeError('Cannot confirm direct WinHTTP registry settings')
+
+
+def legacy_winhttp(exe,raw,allowed=()):
+    # Only use the native API path when Win10 itself lacks the advproxy verb.
+    if b'{' in raw or b'}' in raw or not hasattr(sys,'getwindowsversion'):
+        return False
+    version=sys.getwindowsversion()
+    if version.major!=10 or not 10240<=version.build<22000 or version.product_type!=1:
+        return False
+    help_result=subprocess.run([str(exe),'winhttp','show','?'],capture_output=True,
+                               timeout=8,creationflags=subprocess.CREATE_NO_WINDOW)
+    help_text=help_result.stdout.replace(b'\0',b'').lower()
+    if help_result.returncode or b'proxy' not in help_text or b'advproxy' in help_text:
+        return False
+    # Recheck both active per-user settings (including PAC/WPAD) and WinHTTP defaults.
+    system_check(allowed)
+    legacy_settings()
+    result=subprocess.run([str(exe),'winhttp','show','proxy'],capture_output=True,
+                          timeout=8,creationflags=subprocess.CREATE_NO_WINDOW)
+    text=result.stdout.replace(b'\0',b'')
+    if result.returncode or not (b'direct access (no proxy server)' in text.lower()
+            or any('直接访问' in result.stdout.decode(enc,'ignore') and
+                   '没有代理服务器' in result.stdout.decode(enc,'ignore')
+                   for enc in ('utf8','gbk','utf-16le'))):
+        raise RuntimeError('Cannot confirm direct WinHTTP proxy state')
+    return True
 
 
 def advanced_check():
@@ -68,6 +125,8 @@ def advanced_check():
                         creationflags=subprocess.CREATE_NO_WINDOW)
     # netsh localizes its header. Only parse the JSON flags, never log endpoints.
     raw=proc.stdout.replace(b'\0',b'')
+    if legacy_winhttp(exe,raw):
+        return 'native-win10'
     try:
         cfg=json.loads(raw[raw.index(b'{'):raw.rindex(b'}')+1].decode('utf8','replace'))
         flags=[cfg[k] for k in ('ProxyIsEnabled','AutoConfigIsEnabled','AutoDetect')]
@@ -75,6 +134,7 @@ def advanced_check():
     except (ValueError,KeyError,TypeError):
         raise RuntimeError('Cannot verify WinHTTP advanced settings') from None
     require_clean(False,flags[1],flags[2],flags[0])
+    return 'advproxy'
 
 
 def read(ep):
@@ -120,9 +180,9 @@ def inspect_tcp(rows,apps,proxies,ports):
             raise RuntimeError('Direct only: UU connected to proxy listener')
 
 
-def audit():
+def audit(allowed=()):
     import psutil
-    system_check()
+    system_check(allowed)
     if any(proxy_key(k) and v for k,v in os.environ.items()):
         raise RuntimeError('Direct only: proxy environment detected')
     processes={p.pid:(p.info['name'] or '').lower() for p in psutil.process_iter(['name'])}
@@ -148,14 +208,16 @@ class DirectGuard:
         self.report={}
         self.lock=threading.Lock()
         self.next_advanced=0
+        self.backend=None
     def poll(self):
         with self.lock:
             if self.error:return
             try:
                 self.report=audit()
                 if time.monotonic()>=self.next_advanced:
-                    advanced_check()
+                    self.backend=advanced_check()
                     self.next_advanced=time.monotonic()+15
+                self.report['winhttp']=self.backend
                 self.count+=1
             except Exception as err:
                 self.error=str(err) or 'Unknown route check failure'

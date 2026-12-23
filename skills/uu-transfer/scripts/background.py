@@ -38,3 +38,5 @@ def send(shell,device,guard,remote_check,report,timeout,**task):
                     _,err=p.communicate()
             marker=re.search(rb'(?m)^PANEL_RELEASE=([a-z-]+)\r?$',err)
             if marker:report['panel_release']=marker[1].decode()
+            activations=re.search(rb'(?m)^UU_ACTIVATIONS=(\d+)\r?$',err)
+            if activations:report['uu_activation_events']=int(activations[1])

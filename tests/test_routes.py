@@ -91,7 +91,7 @@ class RouteTests(unittest.TestCase):
 
     def test_no_data_if_peer_denies(self):
         dev=dict(name='lab',id='test',online=True,platform='Windows')
-        args=bridge.parser().parse_args(['pull','--device','lab','--source','src','--dest','dst'])
+        args=bridge.parser().parse_args(['pull','--device','lab','--source','src','--dest','dst','--check-peer'])
         with patch('bridge.exclusive',contextlib.nullcontext),patch('bridge.devices',return_value=[dev]), \
              patch('bridge._connect'),patch('wire.frame',side_effect=['started','blocked','closed']),patch('bridge.transfer') as transfer:
             with self.assertRaisesRegex(ValueError,'direct-only'):bridge._dispatch(args,{},'cli',MagicMock())

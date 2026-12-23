@@ -39,6 +39,18 @@ class Suite(unittest.TestCase):
         self.assertEqual(p.summary(p.manifest(src)),p.summary(p.manifest(final)))
 
     def test_push_folder(self):self.move('push',self.src)
+    def test_confirm_never_redelivers(self):
+        def remote(action,job,**kw):
+            result=p.operate(action,job,**kw)
+            if action=='deliver':
+                self.assertEqual(p.operate('confirm',job,**kw),result)
+                changed=self.dest/self.src.name/'测试 1.dat'
+                changed.write_bytes(b'changed')
+                with self.assertRaises(ValueError):p.operate('confirm',job,**kw)
+                self.assertEqual(changed.read_bytes(),b'changed')
+            return result
+        b.transfer('push',str(self.src),str(self.dest),remote,self.ui,self.result)
+        self.assertFalse(self.result['cleanup_errors'])
     def test_pull_folder(self):self.move('pull',self.src)
     def test_pull_empty_file(self):self.move('pull',self.src/"zero's.bin")
     def test_push_file(self):self.move('push',self.src/'测试 1.dat')
@@ -86,6 +98,6 @@ class Suite(unittest.TestCase):
             with self.assertRaises(RuntimeError):guard.ensure()
     def test_block_before_uu(self):
         from argparse import Namespace
-        with patch.dict(os.environ),patch('direct.audit',side_effect=RuntimeError('proxy')),patch('bridge.cli_path') as cli:
+        with patch.dict(os.environ),patch('direct.system_check'),patch('direct.audit',side_effect=RuntimeError('proxy')),patch('bridge.cli_path') as cli:
             with self.assertRaises(RuntimeError):b.run(Namespace(command='push'),{})
             cli.assert_not_called()

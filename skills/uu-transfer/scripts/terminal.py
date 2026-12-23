@@ -22,10 +22,11 @@ class Term:
         self.p.write(s)
     def line(self,s):
         self.send(s+'\r')
-    def wait(self,pat,timeout=30):
+    def wait(self,pat,timeout=30,compact=False):
         end=time.monotonic()+timeout
         while True:
             clean=re.sub(r'\x1b\][^\x07]*\x07|\x1b\[[0-9;?]*[ -/]*[@-~]','',self.cache).replace('\r','').replace('\b','')
+            if compact:clean=re.sub(r'\s+','',clean)
             m=re.search(pat,clean)
             if m:
                 self.cache=clean[m.end():]
@@ -47,6 +48,7 @@ class Term:
         m=self.wait(r'UUCHECK:([\w-]+):(True|False):(\d+):END')
         if m[2]!='True':raise RuntimeError('Python missing on remote')
         self.host=m[1]
+        if not getattr(self,'check_peer',False):return
         # Check the remote Windows user before staging the file helper.
         self.line(r"$ufGate='blocked';try{$ufP=Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction Stop;if(!$ufP.ProxyEnable -and !$ufP.AutoConfigURL -and !$ufP.AutoDetect -and !(Get-ChildItem Env:|Where-Object {$_.Name -match '_PROXY$' -and $_.Name -ne 'NO_PROXY' -and $_.Value})){$ufGate='ok'}}catch{};Write-Output ('UF'+'ROUTE:'+$ufGate+';')")
         if self.wait(r'UFROUTE:(ok|blocked);')[1]!='ok':
@@ -64,17 +66,33 @@ class Term:
 
 # The payload source is bundled locally. Paths are passed only as JSON data.
 RUNNER = """
-import base64,json,sys,time
+import base64,json,sys
+if len(sys.argv)!=4:
+    # Roll back only a successful, unacknowledged stage from this request.
+    check(len(sys.argv)==6 and sys.argv[4]=='rollback','missing cache')
+    saved=json.loads(base64.b64decode(sys.argv[5],validate=True))
+    check(saved['token']==sys.argv[3],'wrong request')
+    if saved['ok']:
+        check(saved['action'] in ('pack','reserve'),'wrong stage')
+        packed=saved['action']=='pack'
+        check(operate('clean',saved['job'],role='out' if packed else 'in',
+                      sha=saved['data']['sha'] if packed else None),'cleanup failed')
+    print('OK')
+    sys.exit(0)
+args=json.loads(base64.b64decode(sys.argv[2]))
 try:
-    args=json.loads(base64.b64decode(sys.argv[2]))
     result={'ok':True,'data':operate(**args)}
 except Exception as ex:
     result={'ok':False,'error':str(ex)[:240]}
-out=base64.b64encode(json.dumps(result).encode()).decode()
-for j in range(0,len(out),68):
-    print('UFR'+sys.argv[3]+'_'+str(j//68)+':'+out[j:j+68]+';',flush=True)
-    time.sleep(.055)
-print('UFE'+sys.argv[3]+'_'+str(len(out))+';',flush=True)
+result.update(token=sys.argv[3],action=args['action'],job=args['job'])
+if args['action'] in ('deliver','confirm'):
+    if result['ok']:
+        raw=json.dumps([sys.argv[3],args['job'],args['action'],result['data']],sort_keys=True)
+        print(hashlib.sha256(raw.encode()).hexdigest())
+    else:
+        print('FAILED')
+else:
+    print(base64.b64encode(json.dumps(result).encode()).decode())
 """
 
 def encode(data):
@@ -114,28 +132,74 @@ class Remote(Term):
                 return
         raise ValueError(f'UU terminal frame integrity failure {var} {m[2]}/{len(data)}')
 
-    def call(self,action,job,**kwargs):
-        # Capture the existing runner's output once. Fetch individual frames on demand.
-        token=uuid.uuid4().hex[:8]
-        self.stage('ufargs',encode(json.dumps(dict(action=action,job=job,**kwargs)).encode()))
-        self.line("$ufreply=@(python.exe -I -u -c 'import zlib,sys,base64;exec(zlib.decompress(base64.b64decode(sys.argv[1])))' $ufcode $ufargs "+token+");Write-Output ('DONE'+'"+token+":'+$ufreply.Count+';')")
-        count=int(self.wait('DONE'+token+r':(\d+);',250)[1])
-        if not 1<count<100:raise RuntimeError('bad frame count '+str(count))
-        chunks=[]
-        for j in range(count):
-            for trial in range(3):
-                seed=uuid.uuid4().hex[:5]
-                self.line("Clear-Host;Write-Output ('R'+'"+seed+"!'+$ufreply["+str(j)+"])")
-                try:
-                    m=self.wait('R'+seed+'!UF([RE])'+token+r'_(\d+)(?::([A-Za-z0-9+/=]+))?;',2)
-                    if m[1]=='E' or int(m[2])==j:break
+    def receipt(self,token):
+        # Read only the cached ASCII reply, including after a lost completion marker.
+        def read(expr,pattern,delays):
+            for seconds in delays:
+                seed=uuid.uuid4().hex[:8]
+                self.line("Write-Output ('R'+'"+seed+"!'+("+expr+")+';')")
+                try:return self.wait('R'+seed+'!('+pattern+');',seconds,compact=True)[1]
                 except TimeoutError:pass
-            else:raise RuntimeError('receipt failed '+str(j))
-            if m[1]=='E':
-                s=''.join(chunks)
-                if len(s)!=int(m[2]):raise ValueError('incomplete reply')
-                result=json.loads(base64.b64decode(s,validate=True))
-                if not result['ok']:raise RuntimeError(result['error'])
-                return result['data']
-            chunks.append(m[3])
-        raise ValueError('missing receipt')
+            raise TimeoutError('Cached UU receipt unavailable')
+        try:size=int(self.wait('DONE'+token+r':(\d+);',250,compact=True)[1])
+        except TimeoutError:size=int(read('$ufreply.Length',r'\d+',(15,30)))
+        if not 0<size<=16000:raise ValueError('Invalid receipt length')
+        parts=[]
+        for i in range(0,size,48):
+            n=min(48,size-i)
+            parts.append(read(f'$ufreply.Substring({i},{n})',r'[A-Za-z0-9+/=]{%d}'%n,(3,6,12)))
+        raw=''.join(parts)
+        digest=read('[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::ASCII.GetBytes($ufreply))).Replace("-","")',
+                    r'[A-F0-9]{64}',(3,6,12))
+        if hashlib.sha256(raw.encode()).hexdigest()!=digest.lower():raise ValueError('Damaged UU receipt')
+        return json.loads(base64.b64decode(raw,validate=True))
+
+    def delivery(self,action,job,kwargs):
+        # A single full SHA-256 binds the actual receipt to a fresh request and job.
+        # Only the short digest crosses the PTY. Caller paths stay in the verified JSON.
+        data=dict(path=str(Path(kwargs['dest'])/kwargs['name']),verified=True,
+                  sha256=kwargs['sha'],tree=kwargs['content'])
+        token=uuid.uuid4().hex
+        expected=hashlib.sha256(json.dumps([token,job,action,data],sort_keys=True).encode()).hexdigest()
+        self.stage('ufargs',encode(json.dumps(dict(action=action,job=job,**kwargs)).encode()))
+        run="python.exe -I -u -c 'import zlib,sys,base64;exec(zlib.decompress(base64.b64decode(sys.argv[1])))' $ufcode $ufargs "+token
+        for trial,timeout in enumerate((8,10,12) if action=='deliver' else (60,120,60)):
+            key=uuid.uuid4().hex[:8]
+            prefix="$ufack='';$ufack="+run+";" if trial==0 else ''
+            self.line(prefix+"Write-Output ('A'+'"+key+"!'+($ufack -replace '^(.{32})(.{32})$',('$1'+[Environment]::NewLine+'$2'))+';')")
+            try:
+                ack=self.wait('A'+key+r'!([a-f0-9]{64}|FAILED);',timeout,compact=True)[1]
+            except TimeoutError:
+                continue
+            if ack=='FAILED':raise RuntimeError('Remote '+action+' verification failed')
+            if ack==expected:return data
+            raise ValueError('Invalid delivery receipt digest')
+        raise TimeoutError('No delivery receipt')
+
+    def call(self,action,job,**kwargs):
+        if action=='deliver':
+            try:return self.delivery('deliver',job,kwargs)
+            except (TimeoutError,ValueError):
+                # The wire ZIP still exists until bridge.transfer finishes its finally.
+                # Re-read both that archive and the delivered tree, without writing.
+                result=self.delivery('confirm',job,kwargs)
+                result['recovered']=True
+                return result
+        token=uuid.uuid4().hex
+        self.stage('ufargs',encode(json.dumps(dict(action=action,job=job,**kwargs)).encode()))
+        run="python.exe -I -u -c 'import zlib,sys,base64;exec(zlib.decompress(base64.b64decode(sys.argv[1])))' $ufcode $ufargs "+token
+        self.line("$ufreply='';$ufreply="+run+";Write-Output ('DONE'+'"+token+":'+$ufreply.Length+';')")
+        try:
+            result=self.receipt(token)
+            if (result['token'],result['action'],result['job'])!=(token,action,job):
+                raise ValueError('Wrong UU receipt')
+        except Exception as failure:
+            if action in ('pack','reserve'):
+                try:
+                    self.line("$ufclean="+run+" rollback $ufreply;Write-Output ('C'+'"+token+"!'+$ufclean+';')")
+                    self.wait('C'+token+'!OK;',90,compact=True)
+                except Exception:
+                    raise RuntimeError('Lost receipt, remote staging cleanup unconfirmed') from failure
+            raise
+        if not result['ok']:raise RuntimeError(result['error'])
+        return result['data']

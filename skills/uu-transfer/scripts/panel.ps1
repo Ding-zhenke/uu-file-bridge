@@ -1,6 +1,6 @@
 ﻿function Deliver-Message([int]$message,[long]$w,[long]$lp) {
  $res=[IntPtr]::Zero
- if($message -ne 514 -and ([Quiet]::Hits -gt 0 -or [Quiet]::GetForegroundWindow() -eq $h)){throw 'panel became foreground'}
+ if($message -ne 514 -and ([Quiet]::AppHits -or ($script:panelGuard -and !$script:panelGuard.Healthy) -or [Quiet]::Hits -gt 0 -or [Quiet]::GetForegroundWindow() -eq $h)){throw 'panel became foreground'}
  if([Quiet]::SendMessageTimeoutW($h,$message,[IntPtr]$w,[IntPtr]$lp,2,1500,[ref]$res) -eq [IntPtr]::Zero){throw 'message not processed'}
 }
 function Target-Control($e,[int]$offset=-1) {

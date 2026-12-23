@@ -4,6 +4,7 @@ $cfg=$env:UU_BRIDGE_TASK|ConvertFrom-Json
 if($cfg.job -cnotmatch '^[0-9a-f]{32}$' -or !$cfg.device -or $cfg.direction -notin 'push','pull'){throw 'invalid job'}
 $script:ownedPanel=[IntPtr]::Zero
 $script:openRequested=$false
+$script:panelGuard=$null
 function Invoke-Transfer {
 . "$PSScriptRoot\panel.ps1"
 . "$PSScriptRoot\colors.ps1"
@@ -59,7 +60,7 @@ while($clock.Elapsed.TotalSeconds -lt $cfg.timeout){
   if($status -eq '4'){
    $seconds=[math]::Round($clock.Elapsed.TotalSeconds,5)
    if(!$jobs.GetItem($idx,4).Current.Name.Contains($cfg.job) -or !$jobs.GetItem($idx,3).Current.Name.Contains($wire)){throw 'Queue path mismatch'}
-   [pscustomobject]@{job=$cfg.job;state=$status;seconds=$seconds;panelAction=$panelAction;foregroundSame=($before -eq [Quiet]::GetForegroundWindow());foregroundChanges=[int]$script:changed;cursorChanges=[int]$script:delta;panelForegroundSamples=[Quiet]::Hits;foregroundSamples=[Quiet]::Samples;uuForegroundSamples=[Quiet]::AppHits;uuSamples=[Quiet]::AppSamples}|ConvertTo-Json -Compress
+   [pscustomobject]@{job=$cfg.job;state=$status;seconds=$seconds;panelAction=$panelAction;foregroundSame=($before -eq [Quiet]::GetForegroundWindow());foregroundChanges=[int]$script:changed;cursorChanges=[int]$script:delta;panelForegroundSamples=[Quiet]::Hits;foregroundSamples=[Quiet]::Samples;uuForegroundSamples=[Quiet]::AppHits;uuSamples=[Quiet]::AppSamples;uuActivationEvents=$script:panelGuard.Activations;guardBeforeVisible=$script:panelGuard.BeforeVisible}|ConvertTo-Json -Compress
    return
   }
   if($status -match '失败|取消|异常|错误|^([5-9]|[1-9][0-9]+)$'){throw "Unexpected UU transfer status $status"}
@@ -77,7 +78,7 @@ function Close-OwnedPanel {
  $h=$script:ownedPanel
  $a=$ae::FromHandle($h)
  if($a.Current.ProcessId -ne $script:ownedProcess -or $a.Current.ClassName -notlike '*FileTransferMainWindow' -or !(Confirm-Target)){return 'unconfirmed'}
- if([Quiet]::AppHits -or [Quiet]::IsIconic($h)){return 'preserved'}
+ if([Quiet]::AppHits -or $script:panelGuard.Activations -or [Quiet]::IsIconic($h)){return 'preserved'}
  $q=@(Desc $a|Where-Object {$_.Current.ClassName -like '*TransferListTableView'})
  if($q.Count -ne 1){return 'unconfirmed'}
  $grid=$q[0].GetCurrentPattern([Windows.Automation.GridPattern]::Pattern)
@@ -103,5 +104,9 @@ try {
  Invoke-Transfer
 } finally {
  try {$release=Close-OwnedPanel} catch {$release='unconfirmed'}
+ if($script:panelGuard){
+    [Console]::Error.WriteLine("UU_ACTIVATIONS=$($script:panelGuard.Activations)")
+    $script:panelGuard.Dispose()
+ }
  [Console]::Error.WriteLine('PANEL_RELEASE='+$release)
 }

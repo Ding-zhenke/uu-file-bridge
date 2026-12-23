@@ -5,6 +5,8 @@ description: 复用网易 UU 远程 Windows 登录，向指定电脑发送文件
 
 # UU 文件互传
 
+普通复制直接使用下方文件传输流程。默认只检查本机，保留远端现有网络设置。两台电脑可分别使用同一套本机规则。发起端会自动读取已安装的规则，缺失时提示一次并停止。日常收发禁止自动提权、启动临时诊断或重复请求确认。仅在专门要求配置或撤销规则且已有管理员权限时使用 `local-policy install` 或 `local-policy remove`。只有明确要求核验远端网络时才加 `--check-peer`。
+
 ## 应用级隔离诊断
 
 用户要求核查 TYTY 共存或代理隔离时，从本技能目录执行 `python -B scripts/bridge.py route-check`。默认只做本地预检。查看 `stage=checked`、`activated=false` 和 `planned_filters`。此命令独立于收发流程。
@@ -13,14 +15,16 @@ description: 复用网易 UU 远程 Windows 登录，向指定电脑发送文件
 
 ## 文件传输
 
+开窗保护由插件自动启动。不要通过切走用户前台、全局按键或移动鼠标来配合。核对 `panel.guardBeforeVisible`、`uu_activation_events` 和 `panel.uuForegroundSamples`，区分打开前已保护和显示后才生效。若 `receipt.recovered=true`，说明插件已自动重读接收端并恢复校验，保留现有交付。若回执仍缺失，先核对目标文件，禁止自动重发。
+
 从本技能目录调用 `python -B scripts/bridge.py`，或使用脚本的完整路径。复用已登录的 UU 客户端。push 和 pull 默认走原生高速模式。插件从当前已登录、在后台展开的 UU 主窗口打开专用文件传输面板。若同设备已有窗口，保留窗口并停下。主窗口可被其他应用遮挡。目标须已选中或在设备列表可见。打开后校验远端标题。优先直接调用插件，避免要求用户预先打开面板。设备重名、目标无法确认、需要操作的窗口在前台或最小化时停止。仅向指定窗口定向发送消息，严禁抢鼠标、全局输入、激活窗口或自动降级。只有用户明确要求纯终端时，才在 push 或 pull 后添加 `--terminal`。
 
-1. 先运行 `doctor`，核对官方签名和 `logged_in=true`。禁止替用户登录、提取凭据、切换账号或调用其他客户端。若直连检查失败，报告原因并保留系统设置。未经明确授权保持 TYTY、系统代理、路由和登录配置原样。所有操作强制仅直连，日志无例外。检测到任何代理或检查失败时停止，禁止降级、跳过检查或切换旧版。保留其他软件配置。远端首检依赖 UU 终端，严格要求首包也直连时先核实两端网络出口。
+1. 先运行 `doctor`，核对官方签名和 `logged_in=true`。禁止替用户登录、提取凭据、切换账号或调用其他客户端。本机 UU 包括日志须绕开 TYTY。检测到 UU 进入代理或本机检查失败时停止，报告原因，保留系统代理和其他程序设置。
 2. 明确要求列举时才运行 `devices`。已给出目标时直接运行 `plan --device "名称或 ID 或已配置别名"` 检查唯一在线目标。不得推测简称、默认目标或账号。仅从当前账号实时返回的列表选择目标，别名也要复核。仅显示用户要求的设备，禁止把设备名、ID、私人路径、别名或回执写进包、示例、测试和版本记录。
 3. 确定方向、源绝对路径、接收端已有目录。保留源名称，重名停止。源文件夹包含隐藏文件，确认范围再操作。仅复制用户指定的数据。
 4. 发出 `push --device "目标" --source "D:\输入\案例" --dest "E:\接收"` 或取回 `pull --device "来源" --source "E:\输出\结果.csv" --dest "D:\接收"`。每次只执行一项，给外层命令预留打包、传输和校验时间。进程仍在运行时轮询同一任务。
 5. 读取 JSON。核对默认 `transport=uu-native-background`、`panel.panelAction`（opened）、`panel.uuForegroundSamples`、`panel.cursorChanges`，或显式指定的 `transport=uu-terminal` 和远端监控清理状态，以 `ok`、`stage=verified`、`receipt.verified` 为成功条件。报告接收路径、文件数、校验、直连采样状态和清理异常。`seconds` 在高速模式计发送到队列完成的时间，另报告实际总耗时。检查 `panel.panelForegroundSamples`，已提交时须先核对原生任务再决定重试。即使退出异常也检查回执，已落盘或状态未知时先核对，避免重发。保留源文件和用户任务历史。
-6. 无论成功、失败还是中断，都核对作业释放状态。高速模式确认 `panel_release=closed`，两种模式均检查 `terminal_release=closed` 和 `disconnected=true`，再确认 `route.policy=direct-only`、`route.alert=false`、`peer_route.samples>0` 和 `peer_monitor_closed=true`。交付通过而断开未确认时分别报告，检查本任务的队列与终端，不重发文件、不切断用户其他连接、不退出账号。
+6. 无论成功、失败还是中断，都核对作业释放状态。高速模式确认 `panel_release=closed`，两种模式均检查 `terminal_release=closed` 和 `disconnected=true`，再确认 `route.policy=direct-only`、`route.alert=false`。仅在启用 `--check-peer` 时核对 `peer_route.samples>0` 和 `peer_monitor_closed=true`。交付通过而断开未确认时分别报告，检查本任务的队列与终端，避免重发文件、切断用户其他连接或退出账号。
 7. 仿真任务仅完成获准的文件准备或结果回传。后续工具可读取已校验的回执，求解和远程执行另行授权。
 
 依赖、别名和故障说明见插件根目录 README.md。
