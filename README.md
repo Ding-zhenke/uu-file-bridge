@@ -6,7 +6,7 @@
 
 [安装与升级](#安装与升级) · [网络检查](#网络检查) · [结果与排错](#结果与排错)
 
-Windows x64 · Python 3.9+ · 独立社区项目，与网易无隶属关系
+Windows x64 · 推荐 PowerShell 7 · Python 3.9+ · 独立社区项目，与网易无隶属关系
 
 ## 在 Codex 中使用
 
@@ -26,7 +26,7 @@ Windows x64 · Python 3.9+ · 独立社区项目，与网易无隶属关系
 
 接收路径填写**已经存在的父目录**。第三个例子会生成 `D:\回传\曲线.csv`。源名称保持不变，遇到同名文件或文件夹时停止。文件夹内的隐藏文件和空目录会一起复制。复制正在编辑的工程前，先保存并停止写入。
 
-## 0.8.6 原生后台互传
+## 0.8.7 原生后台互传
 
 直接说明设备名、源路径和目标目录即可。插件会按设备名查找独立文件面板，检查远端标题、双栏控件和任务队列。后台面板为空或只含本插件已完成的任务时，可以接着反向传输。远控画面和文件面板按窗口分别识别。无需提供窗口编号。
 
@@ -37,6 +37,8 @@ Windows x64 · Python 3.9+ · 独立社区项目，与网易无隶属关系
 UU 可能在新建面板时短暂切到前台一次。插件会暂停操作，最多等待 20 秒，待同一面板连续处于后台 3 秒后再核对身份和队列。若反复激活、出现其他任务或匹配不唯一，插件停止提交。手动关闭面板或重启 UU 后，下次需要重新开窗。
 
 ## 运行环境
+
+推荐使用 Codex 自带的 PowerShell 7（`pwsh.exe`）。用 `$PSVersionTable.PSVersion` 查看当前版本。Windows PowerShell 5.1 只有在本机策略允许加载本地模块时才能运行插件。如果提示脚本执行受限，请检查可用的 PowerShell 主机和组织策略。安装状态由 `codex plugin list -m uu-file-bridge-local --json` 确认，切换主机无需重新安装插件。
 
 在各台 Windows 电脑上使用各自已登录的 UU。首次运行 `Invoke-UUBridge` 会探测 Codex 自带 Python 或本机 Python，在当前用户目录建独立环境并下载两个依赖。无需共享账号凭据、修改全局 PATH 或在远端安装常驻服务。依赖下载需要联网，文件内容只经过 UU。
 
@@ -86,7 +88,7 @@ codex plugin list -m uu-file-bridge-local --json
 
 ### 离线源码安装
 
-解压 0.8.6 安装包，进入含本 README 的目录后执行下列命令。
+解压 0.8.7 安装包，进入含本 README 的目录后执行下列命令。
 
 ```powershell
 codex plugin marketplace add "$((Get-Location).Path)" --json
@@ -109,7 +111,7 @@ git pull --ff-only
 codex plugin add uu-file-bridge@uu-file-bridge-local --json
 ```
 
-确认 installed 条目中的 `version` 为 `0.8.6`，然后新开 Codex 对话，用 `$uu-transfer` 调用。已有本机规则且 UU 安装路径和代理端口保持不变时，可以继续复用规则。
+确认 `installed` 条目中的 `version` 为 `0.8.7`，然后新开 Codex 对话，用 `$uu-transfer` 调用。已有本机规则且 UU 安装路径和代理端口保持不变时，可以继续复用规则。
 
 ## 第一次收发
 

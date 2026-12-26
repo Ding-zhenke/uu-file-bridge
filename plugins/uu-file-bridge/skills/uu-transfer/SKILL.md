@@ -9,6 +9,8 @@ description: 复用网易 UU 远程 Windows 登录，向指定电脑发送文件
 
 ## 调用入口
 
+优先使用 Codex 运行环境中的 PowerShell 7（`pwsh.exe`）。当前会话已是 PowerShell 7 时直接使用。在 Windows PowerShell 5.1 中先用 `Get-Command pwsh.exe -ErrorAction SilentlyContinue` 检查是否有 PowerShell 7。有则使用它打开独立的后台命令进程，在同一进程完成导入和调用。只有本机允许加载本地模块时才使用 5.1。如果没有允许加载模块的 PowerShell 主机，报告具体运行环境问题，保留系统策略和已安装的插件。
+
 在当前技能目录的 PowerShell 会话先执行 `Import-Module .\scripts\UUFileBridge.psm1 -Force`，再调用 `Invoke-UUBridge`。从其他目录调用时，用此技能所在目录拼出模块绝对路径。使用当前安装版本的模块，保留现有运行环境和本机设置。
 
 ## 应用级隔离诊断

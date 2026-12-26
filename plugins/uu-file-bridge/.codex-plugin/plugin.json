@@ -1,6 +1,6 @@
 {
   "name": "uu-file-bridge",
-  "version": "0.8.6",
+  "version": "0.8.7",
   "description": "复用本人已登录的网易 UU 远程，后台双向传文件和文件夹，校验 SHA-256，自动复用本机 UU 代理隔离规则。",
   "skills": "./skills/",
   "requires_local_executor": true,
