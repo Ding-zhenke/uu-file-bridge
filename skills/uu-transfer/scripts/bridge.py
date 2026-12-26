@@ -44,6 +44,9 @@ def query(cli,*args):
         raise TimeoutError('UU desktop request timed out') from None
     if result.returncode==127 and args[0]=='term':
         raise RuntimeError('UU terminal unavailable. Check whether remote control is active.')
+    if result.returncode and args[0]=='term':
+        if result.returncode==105 or re.search(rb'"code"\s*:\s*105',result.stdout):
+            raise TimeoutError('UU 105: terminal connection failed or throttled. Allow a cooldown before retrying.')
     check(result.returncode==0,'UU desktop request failed. Check login and permissions.')
     reply=json.loads(result.stdout)
     check(reply.get('success') is True and isinstance(reply.get('data'),dict),'UU request rejected')
@@ -198,6 +201,7 @@ def _connect(stack,cli,device,job,guard,report):
             try:
                 peer=Remote(cli,device['id'],name)
                 peer.check_peer=report.get('check_peer',False)
+                peer.resumable=report.get('resumable',False)
                 result=attempt_stack.enter_context(peer)
             except (EOFError,TimeoutError):
                 if attempt==2:raise
@@ -216,6 +220,9 @@ def _dispatch(args,report,cli,guard):
     aliasfile=Path(os.environ['LOCALAPPDATA'])/'UUFileBridge'/'aliases.json'
     aliases=json.loads(aliasfile.read_text(encoding='utf-8-sig')) if aliasfile.exists() else {}
     d=resolve(rows,args.device,aliases)
+    if getattr(args,'resume',False):
+        check(getattr(args,'pinned_device',d['id'])==d['id'],'Device identity changed')
+        args.pinned_device=d['id']
     report.update(direction=args.command)
     if args.command=='plan':
         report.update(online=True,platform=d['platform'])
@@ -224,7 +231,7 @@ def _dispatch(args,report,cli,guard):
     report.update(job=job,stage='connecting',disconnected=False,check_peer=args.check_peer)
     from wire import wire,peer_watch
     fast=getattr(args,'native_background',True)
-    report.update(transport='uu-native-background' if fast else 'uu-terminal')
+    report.update(transport='uu-native-background' if fast else 'uu-terminal',resumable=args.resume)
     with exclusive(),contextlib.ExitStack() as stack:
         peer=_connect(stack,cli,d,job,guard,report)
         guard.ensure()
@@ -254,7 +261,13 @@ def _dispatch(args,report,cli,guard):
                     guard.ensure()
                     remote_check()
                 return peer.call(action,*a,**kw)
-            transfer(args.command,args.source,args.dest,guarded_call,send,report)
+            if args.resume:
+                import stream
+                check(resolve(devices(cli),d['id'])==d,'Device changed before submission')
+                stream.run(args,peer,guard.ensure,report)
+                report['cleanup_errors']=[]
+            else:
+                transfer(args.command,args.source,args.dest,guarded_call,send,report)
             remote_check()
             check(not report['cleanup_errors'],'Staging cleanup incomplete')
             if fast:check(report.get('panel_release')=='closed','Check the dedicated UU panel')
@@ -284,6 +297,7 @@ def parser():
         sub.add_argument('--device',required=True)
         if name!='plan':
             sub.add_argument('--check-peer',action='store_true',help='Also require a verified direct remote route')
+            sub.add_argument('--resume',action='store_true',help='Continue verified files and partial offsets via --terminal')
             mode=sub.add_mutually_exclusive_group()
             mode.add_argument('--native-background',action='store_true',default=True,
                               help='Open a dedicated UU transfer panel in the background (default)')
@@ -295,12 +309,36 @@ def parser():
     return p
 
 
+def run_resumable(args,report):
+    deadline=time.monotonic()+args.timeout
+    for attempt in range(5):
+        remaining=int(deadline-time.monotonic())
+        if remaining<=0:raise TimeoutError('transfer timeout')
+        args.timeout=remaining
+        report.clear()
+        report.update(attempt=attempt+1)
+        try:
+            return run(args,report)
+        except (EOFError,TimeoutError) as exc:
+            delay=60*(attempt+1)
+            if (attempt==4 or time.monotonic()+delay>=deadline
+                or report.get('route',{}).get('alert',True)
+                or report.get('terminal_release')=='unconfirmed'
+                or report.get('stage')=='verified'
+                or report.get('local_isolation',{}).get('verifier_closed') is False):
+                raise
+            print(f'UU {type(exc).__name__}, retry in {delay}s. Verified data retained.',file=sys.stderr,flush=True)
+            time.sleep(delay)
+
 def main():
     args=parser().parse_args()
+    if getattr(args,'resume',False) and (args.native_background or args.check_peer):
+        parser().error('--resume requires --terminal and does not support --check-peer')
     report={}
     try:
         check(10<=getattr(args,'timeout',30)<=86400,'timeout outside 10..86400')
-        run(args,report)
+        if getattr(args,'resume',False):run_resumable(args,report)
+        else:run(args,report)
         report['ok']=True
     except Exception as e:
         report.update(ok=False,error=str(e))

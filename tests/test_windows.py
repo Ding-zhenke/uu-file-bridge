@@ -77,8 +77,6 @@ class WindowsTests(unittest.TestCase):
                 self.q=queue.Queue()
                 self.cache=''
                 threading.Thread(target=self.reader,daemon=True).start()
-            def ready(self):
-                self.wait(r'PS\s*[A-Z]:\\[^\r\n>]*>',20)
             def close(self):
                 self.p.close(force=True)
         with tempfile.TemporaryDirectory() as tmp,Local() as peer:
@@ -98,5 +96,16 @@ class WindowsTests(unittest.TestCase):
                 bridge.transfer(direction,str(src),str(dest2),peer.call,queue_copy,record)
                 self.assertEqual(record['stage'],'verified')
                 self.assertEqual(record['cleanup_errors'],[])
+            import stream
+            from types import SimpleNamespace
+            for action in ['push','pull']:
+                receive=dest/('resume-'+action)
+                receive.mkdir()
+                args=SimpleNamespace(command=action,source=str(src),dest=str(receive),timeout=90)
+                report={}
+                stream.run(args,peer,lambda:None,report)
+                self.assertTrue(report['receipt']['verified'])
+                self.assertEqual((receive/src.name/'样本.dat').read_bytes(),(src/'样本.dat').read_bytes())
+                self.assertTrue((receive/src.name/'空目录').is_dir())
                 self.assertTrue((dest2/src.name/'空目录').is_dir())
                 self.assertEqual((dest2/src.name/'样本.dat').read_bytes(),(src/'样本.dat').read_bytes())

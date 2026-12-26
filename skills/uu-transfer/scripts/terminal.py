@@ -44,7 +44,11 @@ class Term:
             self.line('')
             try:self.wait(r'PS\s*[A-Z]:\\[^\r\n>]*>',25)
             except TimeoutError:raise TimeoutError('UU terminal prompt unavailable before staging') from None
-        self.line("Write-Output ('UUC'+'HECK:'+$env:COMPUTERNAME+':'+[bool](Get-Command python.exe -ErrorAction SilentlyContinue)+':'+$PSVersionTable.PSVersion.Major+':END')")
+        self.runtime()
+    def runtime(self):
+        self.line(r"""$ufpy=$null;$ufc=@("$env:LOCALAPPDATA\UUFileBridge\runtime\Scripts\python.exe","$HOME\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe") + @(Get-Command python.exe,python3.exe -All -CommandType Application -ErrorAction SilentlyContinue | ForEach-Object Source)""")
+        self.line(r"""foreach($c in $ufc){if($c -notmatch 'WindowsApps' -and (Test-Path -LiteralPath $c -PathType Leaf) -and ((& $c -I -c 'import sys; print(int(sys.version_info >= (3,9)))') -eq '1')){$ufpy=$c;break}}""")
+        self.line("Write-Output ('UUC'+'HECK:'+$env:COMPUTERNAME+':'+[bool]$ufpy+':'+$PSVersionTable.PSVersion.Major+':END')")
         m=self.wait(r'UUCHECK:([\w-]+):(True|False):(\d+):END')
         if m[2]!='True':raise RuntimeError('Python missing on remote')
         self.host=m[1]
@@ -103,9 +107,11 @@ class Remote(Term):
     def __enter__(self):
         try:
             self.ready()
+            if getattr(self,'resumable',False):
+                return self
             src=Path(__file__).with_name('payload.py').read_bytes()+RUNNER.encode()
             self.stage('ufcode',encode(zlib.compress(src)))
-            self.line("if ((Get-Command python.exe).Source -notmatch 'WindowsApps') {python.exe -I -c 'import sys;print(109876500+43+int(sys.version_info>=(3,9)))'}")
+            self.line("& $ufpy -I -c 'import sys;print(109876500+43+int(sys.version_info>=(3,9)))'")
             self.wait('109876544',15)
             return self
         except BaseException:
@@ -162,7 +168,7 @@ class Remote(Term):
         token=uuid.uuid4().hex
         expected=hashlib.sha256(json.dumps([token,job,action,data],sort_keys=True).encode()).hexdigest()
         self.stage('ufargs',encode(json.dumps(dict(action=action,job=job,**kwargs)).encode()))
-        run="python.exe -I -u -c 'import zlib,sys,base64;exec(zlib.decompress(base64.b64decode(sys.argv[1])))' $ufcode $ufargs "+token
+        run="& $ufpy -I -u -c 'import zlib,sys,base64;exec(zlib.decompress(base64.b64decode(sys.argv[1])))' $ufcode $ufargs "+token
         for trial,timeout in enumerate((8,10,12) if action=='deliver' else (60,120,60)):
             key=uuid.uuid4().hex[:8]
             prefix="$ufack='';$ufack="+run+";" if trial==0 else ''
@@ -187,7 +193,7 @@ class Remote(Term):
                 return result
         token=uuid.uuid4().hex
         self.stage('ufargs',encode(json.dumps(dict(action=action,job=job,**kwargs)).encode()))
-        run="python.exe -I -u -c 'import zlib,sys,base64;exec(zlib.decompress(base64.b64decode(sys.argv[1])))' $ufcode $ufargs "+token
+        run="& $ufpy -I -u -c 'import zlib,sys,base64;exec(zlib.decompress(base64.b64decode(sys.argv[1])))' $ufcode $ufargs "+token
         self.line("$ufreply='';$ufreply="+run+";Write-Output ('DONE'+'"+token+":'+$ufreply.Length+';')")
         try:
             result=self.receipt(token)

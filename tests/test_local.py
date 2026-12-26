@@ -81,7 +81,7 @@ class LocalTests(unittest.TestCase):
                 self.cache=''
                 self.commands=[]
                 threading.Thread(target=self.reader,daemon=True).start()
-            def ready(self):pass
+            def ready(self):self.runtime()
             def reader(self):
                 while True:
                     data=self.p.stdout.read1(4096)

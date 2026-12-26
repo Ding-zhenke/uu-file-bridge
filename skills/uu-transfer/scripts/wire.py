@@ -45,7 +45,7 @@ def frame(t,source,timeout=30):
     # Only fixed code and validated job IDs are used here, never caller-supplied paths.
     t.stage('ufargs',encode(zlib.compress(source.encode())))
     token=uuid.uuid4().hex[:8]
-    t.line("Clear-Host;$ufoutput=python.exe -I -u -c 'import zlib,sys,base64;exec(zlib.decompress(base64.b64decode(sys.argv[1])))' $ufargs;Write-Output ('RD'+'"+token+":'+$ufoutput+';')")
+    t.line("Clear-Host;$ufoutput=& $ufpy -I -u -c 'import zlib,sys,base64;exec(zlib.decompress(base64.b64decode(sys.argv[1])))' $ufargs;Write-Output ('RD'+'"+token+":'+$ufoutput+';')")
     return t.wait('RD'+token+r':([^;\r\n]*);',timeout)[1]
 
 def check_time(deadline,guard):
@@ -71,7 +71,7 @@ with p.open('rb') as f:
         with (Path(receive)/name).open('xb') as out:
             while True:
                 check_time(deadline,guard)
-                t.line("Clear-Host;$blob=python.exe -I -c 'import zlib,sys,base64;exec(zlib.decompress(base64.b64decode(sys.argv[1])))' $ufargs "+str(out.tell())+";Write-Output ('U'+'BLOB:'+$blob.Length+';')")
+                t.line("Clear-Host;$blob=& $ufpy -I -c 'import zlib,sys,base64;exec(zlib.decompress(base64.b64decode(sys.argv[1])))' $ufargs "+str(out.tell())+";Write-Output ('U'+'BLOB:'+$blob.Length+';')")
                 n=int(t.wait(r'UBLOB:(\d+);',30)[1])
                 check(0<n<100000,'peer read failed')
                 offset=0
@@ -111,7 +111,7 @@ print('UBWR'+str(p.stat().st_size)+';')"""
                 data=src.read(4096)
                 if not data:break
                 t.stage('ufargs',encode(zlib.compress(data)))
-                t.line("Clear-Host;python.exe -I -c 'import zlib,sys,base64;exec(zlib.decompress(base64.b64decode(sys.argv[1])))' $ufwriter $ufargs "+str(pos))
+                t.line("Clear-Host;& $ufpy -I -c 'import zlib,sys,base64;exec(zlib.decompress(base64.b64decode(sys.argv[1])))' $ufwriter $ufargs "+str(pos))
                 check(int(t.wait(r'UBWR(\d+);',30)[1])==src.tell(),'remote write failed')
     guard.ensure()
     return dict(job=job,state='verified-wire',seconds=round(time.monotonic()-start,4))

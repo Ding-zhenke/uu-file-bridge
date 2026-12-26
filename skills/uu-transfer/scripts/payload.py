@@ -17,7 +17,7 @@ def check(ok, message):
 def part(name):
     check(name and name not in ('.','..') and name.rstrip(' .') == name
           and not re.search(r'[\\/:*?"<>|\x00-\x1f]',name)
-          and not PureWindowsPath(name).is_reserved(), 'invalid Windows name')
+          and not (os.path.isreserved(name) if hasattr(os.path,'isreserved') else PureWindowsPath(name).is_reserved()), 'invalid Windows name')
     return name
 
 

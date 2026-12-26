@@ -138,7 +138,14 @@ def advanced_check():
 
 
 def read(ep):
-    with open(r'\\.\pipe\MihomoParty\mihomo','r+b',buffering=0) as f:
+    for attempt in range(21):
+        try:
+            pipe=open(r'\\.\pipe\MihomoParty\mihomo','r+b',buffering=0)
+            break
+        except OSError as exc:
+            if exc.errno!=22 or attempt==20:raise
+            time.sleep(.025)
+    with pipe as f:
         f.write(('GET /'+ep+' HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n').encode())
         buf=b''
         try:

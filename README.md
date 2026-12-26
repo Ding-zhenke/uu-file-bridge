@@ -4,7 +4,7 @@
 
 告诉 Codex 要传什么、传到哪台设备、放在哪个目录。插件从当前 UU 账号的设备列表中核对目标，调用 UU 原生文件传输功能，在接收端校验内容，最后关闭本次专用连接。
 
-[下载 v0.7.2](https://github.com/Ding-zhenke/uu-file-bridge/releases/tag/v0.7.2) · [安装与升级](#安装与升级) · [网络检查](#网络检查) · [结果与排错](#结果与排错)
+[安装与升级](#安装与升级) · [网络检查](#网络检查) · [结果与排错](#结果与排错)
 
 Windows x64 · Python 3.9+ · 独立社区项目，与网易无隶属关系
 
@@ -26,6 +26,22 @@ Windows x64 · Python 3.9+ · 独立社区项目，与网易无隶属关系
 
 接收路径填写**已经存在的父目录**。第三个例子会生成 `D:\回传\曲线.csv`。源名称保持不变，遇到同名文件或文件夹时停止。文件夹内的隐藏文件和空目录会一起复制。复制正在编辑的工程前，先保存并停止写入。
 
+## 0.8.0 跨设备续传
+
+在各台 Windows 电脑上使用各自已登录的 UU。首次运行 `uu.ps1` 会探测 Codex 自带 Python 或本机 Python，在当前用户目录建独立环境并下载两个依赖。无需共享账号凭据、修改全局 PATH 或在远端安装常驻服务。依赖下载需要联网，文件内容只经过 UU。
+
+以下命令从插件根目录执行。先用小文件验证收发。两端互换时，在新的发起端重新运行 doctor 和 plan。
+
+```powershell
+$b = ".\skills\uu-transfer\scripts\uu.ps1"
+& $b doctor
+& $b plan --device "实验机"
+& $b pull --terminal --resume --device "实验机" --source "E:\结果\曲线.csv" --dest "D:\回传"
+& $b push --terminal --resume --device "实验机" --source "D:\资料" --dest "E:\收件"
+```
+
+纯终端续传无需展开 UU 窗口。接收端按内容清单生成专用 .uu- 目录。再次运行原命令时，先核对已落盘数据与源端前缀的 SHA-256，再从下一字节继续。空目录和隐藏文件随目录复制。整树校验后才改为目标名称。已有同名目标、源内容变化、校验冲突、代理检查异常或会话释放无法确认时应先排查。不要手动合并不同的暂存目录。每次命令最多尝试五次连接，默认超时 3600 秒，可指定 --timeout 86400。与 --check-peer 不能同时使用。UU 终端输出速度和稳定性取决于客户端与网络，大文件可能耗时很长。
+
 ## 0.7.2 更新内容
 
 | 使用场景 | 相比 0.7.0 的变化 |
@@ -40,7 +56,7 @@ Windows x64 · Python 3.9+ · 独立社区项目，与网易无隶属关系
 
 | 位置 | 准备工作 |
 | --- | --- |
-| 两台电脑 | Windows x64、网易 UU 远程、可从 PowerShell 调用的 Python 3.9+。避免 Windows Store 的占位解释器 |
+| 两台电脑 | Windows x64、网易 UU 远程、Codex 自带 Python 或可从 PowerShell 调用的 Python 3.9+。避免 Windows Store 的占位解释器 |
 | 发起端 | Codex CLI、PowerShell、中文 UU 桌面客户端及同一目录的官方 `uuyc-cli.exe`。用 Git 安装时还需 Git |
 | 接收或提供文件的远端 | 设备在线，当前账号拥有 UU 终端和相应目录的读写权限。显式启用远端网络检查时还需 `psutil` |
 
@@ -48,28 +64,42 @@ Windows x64 · Python 3.9+ · 独立社区项目，与网易无隶属关系
 
 ### 首次安装
 
-在 PowerShell 中运行以下命令。使用 [ZIP 安装包](https://github.com/Ding-zhenke/uu-file-bridge/releases/download/v0.7.2/uu-file-bridge-0.7.2.zip) 时，先解压并进入含本 README 的目录，从 `python -m pip install` 开始执行。
+推荐直接注册 GitHub 市场。市场名称中的 local 是插件沿用的标识，来源为 GitHub。
+
+~~~powershell
+codex plugin marketplace add https://github.com/Ding-zhenke/uu-file-bridge.git --ref main
+codex plugin add uu-file-bridge@uu-file-bridge-local
+codex plugin list -m uu-file-bridge-local --json
+~~~
+
+### 离线源码安装
+
+解压 0.8.0 安装包，进入含本 README 的目录后执行下列命令。
 
 ```powershell
-git clone https://github.com/Ding-zhenke/uu-file-bridge.git
-Set-Location .\uu-file-bridge
-python -m pip install -r requirements.txt
-python -c "import psutil, winpty"
+& .\skills\uu-transfer\scripts\uu.ps1 doctor
 codex plugin marketplace add "$((Get-Location).Path)" --json
 codex plugin add uu-file-bridge@uu-file-bridge-local --json
 ```
 
 ### 从旧版升级
 
+使用 GitHub 市场时，在各台机器上执行以下两条命令，再新开对话。
+
+~~~powershell
+codex plugin marketplace upgrade uu-file-bridge-local
+codex plugin add uu-file-bridge@uu-file-bridge-local
+~~~
+
 Git 用户在原仓库目录执行下列命令。ZIP 用户将新版解压到新的空目录，按首次安装步骤注册该目录并安装。
 
 ```powershell
 git pull --ff-only
-python -m pip install -r requirements.txt
+& .\skills\uu-transfer\scripts\uu.ps1 doctor
 codex plugin add uu-file-bridge@uu-file-bridge-local --json
 ```
 
-确认安装输出中的 `version` 为 `0.7.2`，然后新开 Codex 对话，用 `$uu-transfer` 调用。已有本机规则且 UU 安装路径和代理端口保持不变时，可以继续复用规则。
+确认安装输出中的 `version` 为 `0.8.0`，然后新开 Codex 对话，用 `$uu-transfer` 调用。已有本机规则且 UU 安装路径和代理端口保持不变时，可以继续复用规则。
 
 ## 第一次收发
 
@@ -78,18 +108,18 @@ codex plugin add uu-file-bridge@uu-file-bridge-local --json
 3. 选择一个方向执行命令。发送端为暂存 ZIP 预留一份空间，接收端为 ZIP 和解包数据分别预留空间。使用本地磁盘绝对路径，避开符号链接和目录联接。
 
 ```powershell
-$b = ".\skills\uu-transfer\scripts\bridge.py"
-python -B $b doctor
-python -B $b plan --device "实验机"
+$b = ".\skills\uu-transfer\scripts\uu.ps1"
+& $b doctor
+& $b plan --device "实验机"
 
 # 本机发送到实验机
-python -B $b push --device "实验机" --source "D:\示例\波导案例" --dest "E:\收件"
+& $b push --device "实验机" --source "D:\示例\波导案例" --dest "E:\收件"
 
 # 从实验机取回文件
-python -B $b pull --device "实验机" --source "E:\结果\曲线.csv" --dest "D:\回传"
+& $b pull --device "实验机" --source "E:\结果\曲线.csv" --dest "D:\回传"
 ```
 
-如需查看当前账号的设备名称、平台和在线状态，运行 `python -B $b devices`。设备重名时请先在 UU 内改名。一次只执行一个收发任务。
+如需查看当前账号的设备名称、平台和在线状态，运行 `& $b devices`。设备重名时请先在 UU 内改名。一次只执行一个收发任务。
 
 ## 后台传输怎样工作
 
@@ -110,14 +140,14 @@ python -B $b pull --device "实验机" --source "E:\结果\曲线.csv" --dest "D
 适用于 TYTY/Mihomo 回环代理，要求 TUN、局域网监听和透明重定向均已关闭。使用 Windows 自带的 .NET Framework 64 位 C# 编译器。请先查看 [规则源码](skills/uu-transfer/scripts/isolation/)。
 
 ```powershell
-$b = ".\skills\uu-transfer\scripts\bridge.py"
+$b = ".\skills\uu-transfer\scripts\uu.ps1"
 # 普通终端，安装时确认一次 Windows 权限提示
-python -B $b local-policy install --confirm-install
+& $b local-policy install --confirm-install
 # 普通权限复查
-python -B $b doctor
+& $b doctor
 ```
 
-已有管理员权限时，可直接执行 `python -B $b local-policy install`。卸载规则时，在管理员终端执行 `python -B $b local-policy remove`。移除插件前如需撤销规则，请先执行此命令。
+已有管理员权限时，可直接执行 `& $b local-policy install`。卸载规则时，在管理员终端执行 `& $b local-policy remove`。移除插件前如需撤销规则，请先执行此命令。
 
 规则仅阻止指定路径下的七个 UU 程序连接检测到的本机代理端口，覆盖 IPv4 和 IPv6 回环地址。其他应用仍按原配置运行。规则跨重启保留，可能导致只支持代理的请求失败。UU 安装路径或代理端口变化时，请重新配置。普通收发只核验已保存规则，遇到缺失或失效时停止并给出提示。
 
@@ -125,8 +155,8 @@ python -B $b doctor
 
 | 命令 | 用途 |
 | --- | --- |
-| `python -B $b route-check` | 普通权限检查签名、编译条件及候选规则数量，仅在本机运行 |
-| `python -B $b route-check --activate --device "实验机"` | 明确授权后启用最长 180 秒的本机临时过滤，触发 Windows 权限确认 |
+| `& $b route-check` | 普通权限检查签名、编译条件及候选规则数量，仅在本机运行 |
+| `& $b route-check --activate --device "实验机"` | 明确授权后启用最长 180 秒的本机临时过滤，触发 Windows 权限确认 |
 | 追加 `--peer` | 通过临时终端读取目标设备的代理状态快照，保留远端设置 |
 
 日常复制无需运行临时诊断。`local_isolation.saved_rules_verified` 表示已核验持久规则，`uu_proxy_connections` 是采样期间观察到的 UU 代理连接数。采样有时间间隔，解读时请同时核对规则状态和 `route.alert`。
@@ -143,6 +173,7 @@ python -B $b doctor
 | `cleanup_errors` 有内容 | 核对本任务对应的 `uuf-in-<job>` 或 `uuf-out-<job>` 暂存目录，保留其他任务 |
 | 直连检查失败 | 检查本机代理及 UU 规则，保留其他应用的分流设置 |
 | UU 返回 127 或提示正在远控 | 等现有远控结束后再试，保留两端登录 |
+| UU 返回 105 | 终端连接超时、断线或限流。等待冷却，确认连接已释放后使用原续传命令 |
 | 面板打开失败 | 检查客户端语言、缩放、窗口状态及设备名称。UU 升级后控件可能发生变化 |
 
 原生模式的 `seconds` 从发送计时到队列完成。建连、打包、校验及清理时间另计。
