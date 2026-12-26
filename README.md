@@ -26,11 +26,13 @@ Windows x64 · Python 3.9+ · 独立社区项目，与网易无隶属关系
 
 接收路径填写**已经存在的父目录**。第三个例子会生成 `D:\回传\曲线.csv`。源名称保持不变，遇到同名文件或文件夹时停止。文件夹内的隐藏文件和空目录会一起复制。复制正在编辑的工程前，先保存并停止写入。
 
-## 0.8.3 原生后台互传
+## 0.8.4 原生后台互传
 
 直接说明设备名、源路径和目标目录即可。插件会按设备名查找独立文件面板，检查远端标题、双栏控件和任务队列。后台面板为空或只含本插件已完成的任务时，可以接着反向传输。远控画面和文件面板按窗口分别识别。无需提供窗口编号。
 
-已有的普通后台面板会保留。允许在后台还原目标文件面板时可以加 `--restore-panel`。如果同名面板不唯一、面板在前台或含其他任务，插件会停止。没有目标面板时，`--restore-panel` 还会检查已最小化的 UU 主页。唯一匹配目标设备后，以不激活方式还原主页并置底。若新建的文件面板短暂进入前台，插件暂停操作，在 20 秒内等它连续处于后台 3 秒，复核窗口和队列后继续。超时则保留窗口并停止。回执中的 `homeRestored` 和 `openingForeground` 分别记录主页还原和新面板进入前台的情况。
+连续收发请使用 `--native-background --restore-panel`。插件会保留本次打开的专用文件面板，后续推送和取回都自动复用它。主页最小化时，插件根据设备名和控件位置操作文件入口，保持主页最小化。已最小化的文件面板可以在后台还原。复用时，插件在连接前核验独立面板并将它置底，保持防激活设置直到校验、清理与辅助连接关闭。回执中 `session_panel_activations` 记录这段时间内目标面板的前台激活次数。清理回执超时时仅重试一次同一任务的清理，不重发文件。
+
+UU 可能在新建面板时短暂切到前台一次。插件会暂停操作，最多等待 20 秒，待同一面板连续处于后台 3 秒后再核对身份和队列。若反复激活、出现其他任务或匹配不唯一，插件停止提交。手动关闭面板或重启 UU 后，下次需要重新开窗。
 
 ## 运行环境
 
@@ -42,8 +44,8 @@ Windows x64 · Python 3.9+ · 独立社区项目，与网易无隶属关系
 $b = ".\skills\uu-transfer\scripts\uu.ps1"
 & $b doctor
 & $b plan --device "实验机"
-& $b pull --native-background --device "实验机" --source "E:\结果\曲线.csv" --dest "D:\回传"
-& $b push --native-background --device "实验机" --source "D:\资料" --dest "E:\收件"
+& $b pull --native-background --restore-panel --device "实验机" --source "E:\结果\曲线.csv" --dest "D:\回传"
+& $b push --native-background --restore-panel --device "实验机" --source "D:\资料" --dest "E:\收件"
 ```
 
 仅在指定纯终端模式时使用 --terminal --resume。纯终端续传无需展开 UU 窗口。接收端按内容清单生成专用 .uu- 目录。再次运行原命令时，先核对已落盘数据与源端前缀的 SHA-256，再从下一字节继续。空目录和隐藏文件随目录复制。整树校验后才改为目标名称。已有同名目标、源内容变化、校验冲突、代理检查异常或会话释放无法确认时应先排查。不要手动合并不同的暂存目录。每次命令最多尝试五次连接，默认超时 3600 秒，可指定 --timeout 86400。与 --check-peer 不能同时使用。UU 终端输出速度和稳定性取决于客户端与网络，大文件可能耗时很长。
@@ -52,7 +54,7 @@ $b = ".\skills\uu-transfer\scripts\uu.ps1"
 
 | 使用场景 | 插件行为 |
 | --- | --- |
-| 用户正在操作其他应用 | 请求打开 UU 传输面板前开始监听窗口事件，对新面板施加防激活设置。检测到当前任务的操作窗口抢占前台或窗口身份不符时，停止提交 |
+| 用户正在操作其他应用 | 请求打开 UU 传输面板前开始监听窗口事件，对新面板施加防激活设置。首次开窗允许一次短暂激活，之后如窗口被接管或身份不符则停止提交 |
 | 发送完成但终端回执丢失 | 使用短摘要确认交付，先重读缓存，再按需核验暂存包和已落盘内容。恢复期间避免重复发送和解包 |
 | 本机开着 TYTY | 一次性设置后，每次传输由普通权限进程核验并复用本机规则，保留其他应用的代理设置 |
 | 远端使用不同网络设置 | **默认仅检查发起端网络**。需要额外核查远端时，在 `push` 或 `pull` 后加 `--check-peer`。文件内容始终在接收端校验 |
@@ -82,7 +84,7 @@ codex plugin list -m uu-file-bridge-local --json
 
 ### 离线源码安装
 
-解压 0.8.3 安装包，进入含本 README 的目录后执行下列命令。
+解压 0.8.4 安装包，进入含本 README 的目录后执行下列命令。
 
 ```powershell
 & .\skills\uu-transfer\scripts\uu.ps1 doctor
@@ -107,7 +109,7 @@ git pull --ff-only
 codex plugin add uu-file-bridge@uu-file-bridge-local --json
 ```
 
-确认安装输出中的 `version` 为 `0.8.3`，然后新开 Codex 对话，用 `$uu-transfer` 调用。已有本机规则且 UU 安装路径和代理端口保持不变时，可以继续复用规则。
+确认安装输出中的 `version` 为 `0.8.4`，然后新开 Codex 对话，用 `$uu-transfer` 调用。已有本机规则且 UU 安装路径和代理端口保持不变时，可以继续复用规则。
 
 ## 第一次收发
 
@@ -135,7 +137,7 @@ $b = ".\skills\uu-transfer\scripts\uu.ps1"
 - **开窗保护**　只处理当前 UU 进程中同一界面线程新建、类型和标题匹配的传输面板。插件设置 `WS_EX_NOACTIVATE`，并用 `SWP_NOACTIVATE` 将窗口置于后台。跨进程通知有延迟，窗口可能在保护生效前短暂显示。遇到前台冲突时，插件保留用户当前操作。
 - **内容校验**　通过本次专用 UU 终端在两端运行文件处理代码。源端生成无压缩 ZIP，接收端校验大小及 SHA-256，再核对解包后的相对路径、内容和空目录。权限列表、备用数据流和时间戳不在校验范围内。
 - **回执恢复**　远端交付摘要绑定请求标识、任务、接收路径和校验结果。回执丢失时先重读缓存，必要时只读复查当前任务的暂存包与已交付文件。会话中断时请先检查接收目录。
-- **任务结束**　清理本次暂存文件，关闭本次新建的专用面板与终端并复查，复用的面板保留。保留用户登录、原有远控及传输历史。窗口被接管、队列忙或会话复查失败时，分别报告交付和断开状态。
+- **任务结束**　清理本次暂存文件，关闭辅助终端并复查。启用 `--restore-panel` 时保留专用文件面板。保留用户登录、原有远控及传输历史。窗口被接管、队列忙或会话复查失败时，分别报告交付和断开状态。
 
 默认使用 UU 原生传输。需要纯终端传输时，显式加 `--terminal`，适合小文件，速度通常较慢。`--timeout 3600` 指定传输阶段的超时秒数。UU 客户端自行选择点对点或官方中继。
 
@@ -175,8 +177,9 @@ $b = ".\skills\uu-transfer\scripts\uu.ps1"
 | --- | --- |
 | `ok=true`、`stage=verified`、`receipt.verified=true` | 文件已交付并通过校验。完整位置见 `receipt.path` |
 | `receipt.recovered=true` | 已通过只读复查恢复交付结果，无需重发 |
-| `disconnected=true`、`terminal_release=closed` | 专用连接已释放。新开面板检查 panel_release=closed，复用面板检查 panel_release=preserved，启用远端检查时再查 `peer_monitor_closed=true` |
-| `panel.guardBeforeVisible`、`uu_activation_events` | 前者记录设置时窗口是否尚未显示，后者记录本任务操作窗口的激活事件数 |
+| `disconnected=true`、`terminal_release=closed` | 辅助终端已释放。连续收发检查 `panel_release=preserved`，单次新开后关闭时检查 `panel_release=closed`，启用远端检查时再查 `peer_monitor_closed=true` |
+| `panel.guardBeforeVisible`、`uu_activation_events` | 前者记录设置时窗口是否尚未显示，后者记录面板绑定后的激活事件数 |
+| `panel.newPanel`、`panel.openingActivationEvents` | 本次是否新建面板，以及初次开窗时的前台激活次数。复用时应为 false 和 0 |
 | `submitted=true` 后出现异常 | 先按 `job` 核对 UU 队列及接收目录，避免重复发送 |
 | `cleanup_errors` 有内容 | 核对本任务对应的 `uuf-in-<job>` 或 `uuf-out-<job>` 暂存目录，保留其他任务 |
 | 直连检查失败 | 检查本机代理及 UU 规则，保留其他应用的分流设置 |

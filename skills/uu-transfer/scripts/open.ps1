@@ -29,7 +29,8 @@ function Open-TransferPanel {
  $owner=$a.Current.ProcessId
  Add-Type -Path (Join-Path $PSScriptRoot 'PanelGuard.cs')
  [Quiet]::WatchWindow($h)
- if($RestorePanel -and [Quiet]::IsIconic($h)){
+ $homeMinimized=$RestorePanel -and [Quiet]::IsIconic($h)
+ if($homeMinimized){
     $labels=$a.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.PropertyCondition]::new($ae::NameProperty,[string]$device))
     $targets=@($labels|Where-Object {$_.Current.Name -ceq $device -and $walker.GetParent($_).Current.ClassName -like '*DeviceLeafItem'})
     if($targets.Count -ne 1 -or !$a.Current.IsEnabled -or $a.Current.ProcessId -ne $owner -or
@@ -37,10 +38,8 @@ function Open-TransferPanel {
     $homeGuard=[PanelGuard]::new($h,[uint32]$owner,'UU',$true)
     $script:restoreGuard=$homeGuard
     $homeGuard.Arm()
-    $homeGuard.RestoreBoundPanel()
-    Start-Sleep -Milliseconds 1100
-    if(!$homeGuard.Protects($h) -or [Quiet]::IsIconic($h)){throw 'UU home restore interrupted'}
-    $script:homeRestored=$true
+    if(!$homeGuard.Protects($h) -or ![Quiet]::IsIconic($h)){throw 'UU home changed'}
+    $script:homeKeptMinimized=$true
  }
  $script:panelGuard=[PanelGuard]::new($h,[uint32]$owner,'文件传输')
  . "$PSScriptRoot\panel.ps1"
@@ -48,7 +47,7 @@ function Open-TransferPanel {
     [uint32]$current=0
     [void][Quiet]::GetWindowThreadProcessId($h,[ref]$current)
     if(($script:restoreGuard -and !$script:restoreGuard.Protects($h)) -or !$script:panelGuard.Healthy -or [Quiet]::AppHits -or $current -ne $owner -or $a.Current.ClassName -notlike '*HomePageMainWindow' -or
-       [Quiet]::GetForegroundWindow() -eq $h -or [Quiet]::IsIconic($h) -or !$a.Current.IsEnabled){
+       ([Quiet]::GetForegroundWindow() -eq $h -and !$homeMinimized) -or [Quiet]::IsIconic($h) -ne $homeMinimized -or !$a.Current.IsEnabled){
         throw 'UU home must be available in the background'
     }
  }
@@ -70,9 +69,13 @@ function Open-TransferPanel {
  if(@(Find-Panel).Count -gt 0){throw 'Panel appeared while preparing the transfer'}
  if(@(Find-HomeLabel $device '*DeviceInfoTitle').Count -ne 1){throw 'UU selected device changed'}
  Check-Window
- $script:panelGuard.Arm()
+ $script:panelGuard.Arm([string]$device)
  $script:openRequested=$true
- Target-Control $entry[0]
+ $tile=$walker.GetParent($entry[0])
+ $box=$tile.Current.BoundingRectangle
+ $labelBox=$entry[0].Current.BoundingRectangle
+ if(!$box.IntersectsWith($labelBox) -or $box.Width -lt 20){throw 'UU file button geometry changed'}
+ Target-Control $tile
  foreach($i in 1..100){
     Start-Sleep -Milliseconds 300
     $found=@(Find-Panel)
@@ -86,7 +89,11 @@ function Open-TransferPanel {
            # Some Qt builds expose only the device name before the first show.
            # Pause without sending input. Rebind only the same verified idle panel.
            $script:openingForeground=$true
+           $script:openingProtected=$script:panelGuard.BeforeVisible
+           $script:openingCount=[Math]::Max(1,$script:panelGuard.ForegroundCount($ph))
            $idlePanel=Wait-IdleFilePanel $found[0] $ph $owner
+           $script:openingCount=[Math]::Max($script:openingCount,$script:panelGuard.ForegroundCount($ph))
+           if($script:openingCount -gt 1){throw 'UU panel activated repeatedly. No transfer submitted.'}
            $script:panelGuard.Dispose()
            $script:panelGuard=$null
            return $idlePanel

@@ -32,11 +32,13 @@ public sealed class PanelGuard : IDisposable {
     readonly bool pinned;
     readonly Thread thread;
     readonly HashSet<IntPtr> existing=new HashSet<IntPtr>();
-    readonly HashSet<IntPtr> wasForeground=new HashSet<IntPtr>();
+    readonly Dictionary<IntPtr,int> wasForeground=new Dictionary<IntPtr,int>();
     IntPtr verified;
     readonly ManualResetEvent ready=new ManualResetEvent(false);
     readonly Notify callback;
     readonly string title;
+    string deviceTitle;
+    IntPtr newCandidate;
     volatile uint worker;
     volatile bool failed,armed,stop,prepared;
     IntPtr attached;
@@ -55,11 +57,16 @@ public sealed class PanelGuard : IDisposable {
         thread=new Thread(Watch);thread.IsBackground=true;thread.Start();
         if(!ready.WaitOne(2500) || !Healthy){Dispose();throw new InvalidOperationException("Window observer unavailable");}
     }
-    public void Arm(){
+    static bool Active(IntPtr h){
+        return GetForegroundWindow()==h && !IsIconic(h);
+    }
+    public void Arm(){Arm(null);}
+    public void Arm(string device){
         uint who;
         IntPtr front=GetForegroundWindow();
-        if(!Healthy || front==IntPtr.Zero || GetWindowThreadProcessId(front,out who)==0 || front==homeWindow)
+        if(!Healthy || front==IntPtr.Zero || GetWindowThreadProcessId(front,out who)==0 || Active(homeWindow))
             throw new InvalidOperationException("Keep the UU home window in the background");
+        deviceTitle=device;
         armed=true;
         if(pinned){
             if(!Match(homeWindow) || !IsWindowVisible(homeWindow))throw new InvalidOperationException("Invalid bound file window");
@@ -81,25 +88,33 @@ public sealed class PanelGuard : IDisposable {
            !cls.EndsWith("FileTransferMainWindow",StringComparison.Ordinal))return false;
         s.Clear(); GetWindowTextW(h,s,256);
         string text=s.ToString().Trim();
-        return text==title || text=="File Transfer" || text=="UU远程 - "+title;
+        if(text==title || text=="File Transfer" || text=="UU远程 - "+title)return true;
+        // Qt assigns the device caption just before first show. Restrict this
+        // early style change to the new top-level window on the home UI thread.
+        // UI Automation still verifies the actual file controls before input.
+        return !String.IsNullOrEmpty(deviceTitle) && text==deviceTitle &&
+            (h==attached || (h==newCandidate && !IsWindowVisible(h)));
     }
     void OnEvent(IntPtr hook,uint ev,IntPtr h,int obj,int child,uint tid,uint stamp){
         try{
             if(ev==Foreground){
-                lock(wasForeground)wasForeground.Add(h);
+                lock(wasForeground){int n;wasForeground.TryGetValue(h,out n);wasForeground[h]=n+1;}
                 // UU video sessions share the same process. Only track our own windows.
                 if(h!=IntPtr.Zero && (h==attached || (attached==IntPtr.Zero && h==homeWindow) ||
                    (armed && Match(h)))) Interlocked.Increment(ref hits);
                 return;
             }
             if(!armed || stop || failed || obj!=0 || child!=0 || tid!=ui)return;
+            if(ev==Create && attached==IntPtr.Zero && !pinned && h!=homeWindow &&
+               !existing.Contains(h) && GetAncestor(h,2)==h)newCandidate=h;
             if(ev==Destroy){
+                if(h==newCandidate)newCandidate=IntPtr.Zero;
                 if(h==attached){prepared=false;attached=IntPtr.Zero;changed=false;armed=false;}
                 return;
             }
             if((ev!=Create && ev!=Show && ev!=Name) || !Match(h))return;
             if(attached!=IntPtr.Zero && attached!=h){failed=true;return;}
-            if(GetForegroundWindow()==h || Activations!=0){failed=true;return;}
+            if(Active(h) || Activations!=0){failed=true;return;}
             if(attached==IntPtr.Zero){
                 bool invisible=!IsWindowVisible(h);
                 attached=h;
@@ -109,7 +124,7 @@ public sealed class PanelGuard : IDisposable {
                     changed=true;
                 }
                 if((GetWindowLongW(h,ExStyle)&NoActivate)==0){failed=true;return;}
-                if(invisible)Interlocked.Exchange(ref early,1);
+                if(invisible && !IsWindowVisible(h))Interlocked.Exchange(ref early,1);
                 prepared=true;
             }
             if(!pinned && IsWindowVisible(h) && !Bottom(h))failed=true;
@@ -118,6 +133,11 @@ public sealed class PanelGuard : IDisposable {
     const int ShowNoActivate=4;
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h,int mode);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    public void LowerBoundPanel(){
+        IntPtr h=homeWindow;
+        if(!pinned || !Protects(h) || !Bottom(h) || !Protects(h))
+            throw new InvalidOperationException("Cannot lower the dedicated file panel");
+    }
     public void RestoreBoundPanel(){
         IntPtr h=homeWindow;
         if(!pinned || !Protects(h) || !IsIconic(h) || !Bottom(h) || !Protects(h))
@@ -132,8 +152,11 @@ public sealed class PanelGuard : IDisposable {
     }
     // Qt may expose the transfer title through UI Automation only. The caller
     // must first verify the file-window class, target label and both file grids.
+    public int ForegroundCount(IntPtr h){
+        lock(wasForeground){int n;wasForeground.TryGetValue(h,out n);return n;}
+    }
     public bool WasForeground(IntPtr h){
-        lock(wasForeground)return wasForeground.Contains(h);
+        lock(wasForeground)return wasForeground.ContainsKey(h);
     }
     public string Report(IntPtr h){
         uint pid;
@@ -141,14 +164,14 @@ public sealed class PanelGuard : IDisposable {
         lock(wasForeground)
           return String.Format("armed={0} healthy={1} existing={2} thread={3} owner={4} top={5} seen={6} visible={7} attached={8} style={9} early={10}",
               armed,Healthy,existing.Contains(h),tid==ui,pid==owner,GetAncestor(h,2)==h,
-              wasForeground.Contains(h),IsWindowVisible(h),h==attached,(GetWindowLongW(h,ExStyle)&NoActivate)!=0,BeforeVisible);
+              wasForeground.ContainsKey(h),IsWindowVisible(h),h==attached,(GetWindowLongW(h,ExStyle)&NoActivate)!=0,BeforeVisible);
     }
     public bool BindVerifiedPanel(IntPtr h){
         uint pid;
         lock(wasForeground){
             if(!armed || !Healthy || h==IntPtr.Zero || h==homeWindow || existing.Contains(h) ||
                GetWindowThreadProcessId(h,out pid)!=ui || pid!=owner || GetAncestor(h,2)!=h ||
-               wasForeground.Contains(h) || GetForegroundWindow()==h || !IsWindowVisible(h) ||
+               wasForeground.ContainsKey(h) || GetForegroundWindow()==h || !IsWindowVisible(h) ||
                (attached!=IntPtr.Zero && attached!=h))return false;
             if(Protects(h))return true;
             Interlocked.Exchange(ref verified,h);
@@ -158,7 +181,7 @@ public sealed class PanelGuard : IDisposable {
     }
     public bool Protects(IntPtr h){
         return Healthy && prepared && h!=IntPtr.Zero && h==Interlocked.CompareExchange(ref attached,IntPtr.Zero,IntPtr.Zero) &&
-               Match(h) && GetForegroundWindow()!=h && (GetWindowLongW(h,ExStyle)&NoActivate)!=0;
+               Match(h) && !Active(h) && (GetWindowLongW(h,ExStyle)&NoActivate)!=0;
     }
     void Watch(){
         IntPtr msg=Marshal.AllocHGlobal(64),focus=IntPtr.Zero,events=IntPtr.Zero;

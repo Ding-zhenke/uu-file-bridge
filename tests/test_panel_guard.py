@@ -12,6 +12,12 @@ import uuid
 @unittest.skipUnless(os.name=='nt','Win32 only')
 class PanelGuardTests(unittest.TestCase):
     def test_hidden_owned_window(self):
+        self._run_guard('File Transfer')
+
+    def test_device_caption_before_show(self):
+        self._run_guard('Example Workstation')
+
+    def _run_guard(self,caption):
         u=c.WinDLL('user32',use_last_error=True)
         if not u.GetForegroundWindow():self.skipTest('No interactive desktop')
         k=c.WinDLL('kernel32',use_last_error=True)
@@ -34,7 +40,7 @@ class PanelGuardTests(unittest.TestCase):
             self.assertFalse(u.IsWindowVisible(h))
             return h
         home=make('home')
-        video=make('remote video')
+        video=make('Example Workstation')
         old=make('File Transfer')
         path=Path(__file__).resolve().parents[1]/'skills/uu-transfer/scripts/PanelGuard.cs'
         script=r"""
@@ -43,7 +49,7 @@ $ErrorActionPreference='Stop'
 Add-Type -Path $env:TEST_GUARD
 $g=[PanelGuard]::new([IntPtr][long]$env:TEST_HOME,[uint32]$env:TEST_PID,'File Transfer')
 try {
- $g.Arm()
+ $g.Arm('Example Workstation')
  $event=$g.GetType().GetMethod('OnEvent',[Reflection.BindingFlags]'NonPublic,Instance')
  $video=[IntPtr][long]$env:TEST_VIDEO
  $event.Invoke($g,@([IntPtr]::Zero,[uint32]3,$video,[int]0,[int]0,[uint32]0,[uint32]0))
@@ -67,7 +73,7 @@ try {
             try:
                 self.assertEqual(proc.stdout.readline().strip(),'ARMED')
                 other=make('other')
-                new=make('File Transfer')
+                new=make(caption)
                 proc.stdin.write(str(new.value)+'\n')
                 proc.stdin.flush()
                 deadline=time.monotonic()+5

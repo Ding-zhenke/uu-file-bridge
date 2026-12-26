@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory=$true)][string]$device,[switch]$OpenIfMissing,[long]$PanelHandle=0,[switch]$RestorePanel)
+﻿param([Parameter(Mandatory=$true)][string]$device,[switch]$OpenIfMissing,[long]$PanelHandle=0,[switch]$RestorePanel,[switch]$HoldExisting)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
 Add-Type -AssemblyName System.Drawing
@@ -16,7 +16,7 @@ public static class Quiet {
     sample=new System.Threading.Timer(_=>{
        IntPtr front=GetForegroundWindow();
        System.Threading.Interlocked.Increment(ref appSamples);
-       if(front==monitored)System.Threading.Interlocked.Increment(ref appHits);
+       if(front==monitored && !IsIconic(monitored))System.Threading.Interlocked.Increment(ref appHits);
        if(panel==IntPtr.Zero)return;
        System.Threading.Interlocked.Increment(ref n);
        if(front==panel)System.Threading.Interlocked.Increment(ref hits);
@@ -60,12 +60,18 @@ function Find-Panel {
   if($a.Current.ClassName -like '*FileTransferMainWindow' -and (Confirm-Target)){$a}
  }
 }
+if($HoldExisting){$script:panelGuard=$null}
+try {
 $before=[Quiet]::GetForegroundWindow()
 $panel=@(Find-Panel)
 if($PanelHandle){
  if($OpenIfMissing -or $panel.Count -ne 1 -or $panel[0].Current.NativeWindowHandle -ne $PanelHandle){throw 'Requested transfer panel does not match. Preserved.'}
 }
-if($OpenIfMissing -and $panel.Count -eq 1){
+if($HoldExisting -and !$panel.Count){
+ [Console]::WriteLine('NONE')
+ return
+}
+if(($OpenIfMissing -or $HoldExisting) -and $panel.Count -eq 1){
  $PanelHandle=$panel[0].Current.NativeWindowHandle
  if(!$PanelHandle){throw 'Existing transfer panel has no handle. Preserved.'}
 }
@@ -135,4 +141,15 @@ function State {
  "$i $path rows=$n first=$name editFocused=$($edits[$i].Current.HasKeyboardFocus) btnEnabled=$($buttons[$i].Current.IsEnabled) button=$($buttons[$i].Current.ClassName)"
  }
 }
-if($MyInvocation.InvocationName -ne '.'){State}
+if($HoldExisting){
+ if(!$PanelHandle -or !$script:panelGuard){throw 'No verified file panel'}
+ Check-Window
+ $script:panelGuard.LowerBoundPanel()
+ [Console]::WriteLine('HELD '+$h.ToInt64())
+ [void][Console]::ReadLine()
+ [Console]::WriteLine('EVENTS '+$script:panelGuard.Activations)
+ Check-Window
+}elseif($MyInvocation.InvocationName -ne '.'){State}
+} finally {
+ if($HoldExisting -and $script:panelGuard){$script:panelGuard.Dispose()}
+}

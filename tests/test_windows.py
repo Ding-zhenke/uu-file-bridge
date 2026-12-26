@@ -42,6 +42,63 @@ class WindowsTests(unittest.TestCase):
             for mode,want in [([],True),(['--native-background'],True),(['--terminal'],False)]:
                 self.assertEqual(bridge.parser().parse_args(base+mode).native_background,want)
 
+    def test_restore_preserves_fresh_and_reused_panels(self):
+        from contextlib import ExitStack, nullcontext
+        from unittest.mock import MagicMock
+        dev=dict(id='example',name='lab',online=True,platform='Windows')
+        for action,kind,preserve in [('push','opened',True),('pull','bound',True),('push','opened',False)]:
+            argv=[action,'--device','lab','--source',r'C:\src','--dest',r'D:\dest']
+            args=bridge.parser().parse_args(argv+(['--restore-panel'] if preserve else []))
+            report={'terminal_release':'closed'}
+            guard=MagicMock(report={},count=1,error=None)
+            def panel(shell,name,guard,authorize,report,timeout,**task):
+                authorize()
+                self.assertEqual(task['preserve'],preserve)
+                self.assertEqual(task['restorePanel'],preserve)
+                self.assertEqual(task['panelHandle'],123 if kind=='bound' else None)
+                report.update(panel={'panelAction':kind},panel_release='preserved' if preserve else 'closed')
+            with ExitStack() as stack:
+                stack.enter_context(patch('bridge.devices',return_value=[dev]))
+                stack.enter_context(patch('bridge._connect'))
+                stack.enter_context(patch('bridge.exclusive',return_value=nullcontext()))
+                stack.enter_context(patch('bridge.transfer',side_effect=lambda d,s,t,r,send,record:send()))
+                held=stack.enter_context(patch('background.hold_existing',return_value=nullcontext(123 if kind=='bound' else None)))
+                live=stack.enter_context(patch('background.send',side_effect=panel))
+                report['cleanup_errors']=[]
+                bridge._dispatch(args,report,'cli',guard)
+                live.assert_called_once()
+                self.assertEqual(held.call_count,int(preserve))
+                self.assertTrue(report['disconnected'])
+
+    def test_session_panel_guard(self):
+        import background
+        for status,answer,want in [(b'NONE',b'',None),(b'HELD 123',b'EVENTS 0',123)]:
+            report={}
+            with patch('background.subprocess.Popen') as popen:
+                proc=popen.return_value.__enter__.return_value
+                proc.stdout.readline.return_value=status
+                proc.returncode=0
+                proc.communicate.return_value=(answer,b'')
+                with background.hold_existing('shell','lab',report) as handle:
+                    self.assertEqual(handle,want)
+                    if want:self.assertEqual(report['panel_guard'],'held')
+                if want:
+                    self.assertEqual(report['panel_guard'],'released')
+                    self.assertEqual(report['session_panel_activations'],0)
+                else:self.assertEqual(report,{})
+
+    def test_session_panel_activation_reported(self):
+        import background
+        report={}
+        with patch('background.subprocess.Popen') as popen:
+            proc=popen.return_value.__enter__.return_value
+            proc.stdout.readline.return_value=b'HELD 123'
+            proc.returncode=0
+            proc.communicate.return_value=(b'EVENTS 1',b'')
+            with self.assertRaisesRegex(RuntimeError,'activated'):
+                with background.hold_existing('shell','lab',report):pass
+            self.assertEqual(report['session_panel_activations'],1)
+
     def test_transports_are_separate(self):
         import inspect
         source=inspect.getsource(bridge._dispatch)

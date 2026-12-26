@@ -241,6 +241,10 @@ def _dispatch(args,report,cli,guard):
     fast=getattr(args,'native_background',True)
     report.update(transport='uu-native-background' if fast else 'uu-terminal',resumable=args.resume)
     with exclusive(),contextlib.ExitStack() as stack:
+        bound=args.panel_hwnd
+        if fast and args.restore_panel and not bound:
+            import background
+            bound=stack.enter_context(background.hold_existing(powershell(),d['name'],report))
         peer=_connect(stack,cli,d,job,guard,report)
         guard.ensure()
         remote_check=stack.enter_context(peer_watch(peer,job,report,args.timeout)) if args.check_peer else guard.ensure
@@ -256,8 +260,8 @@ def _dispatch(args,report,cli,guard):
                     check(resolve(devices(cli),d['id'])==d,'Device changed while preparing the panel')
                     remote_check()
                 result=background.send(powershell(),d['name'],guard,authorize,report,args.timeout,
-                                       panelHandle=args.panel_hwnd,restorePanel=args.restore_panel,
-                                       preserve=bool(args.panel_hwnd),**kwargs)
+                                       panelHandle=bound,restorePanel=args.restore_panel,
+                                       preserve=bool(args.panel_hwnd or args.restore_panel),**kwargs)
             else:
                 result=wire(peer,guard,args.timeout,**kwargs)
             guard.poll()
@@ -270,7 +274,13 @@ def _dispatch(args,report,cli,guard):
                 if action!='clean':
                     guard.ensure()
                     remote_check()
-                return peer.call(action,*a,**kw)
+                try:return peer.call(action,*a,**kw)
+                except TimeoutError:
+                    # clean is idempotent and checks the job path and archive hash.
+                    if action!='clean':raise
+                    guard.ensure()
+                    report['cleanup_rechecked']=True
+                    return peer.call(action,*a,**kw)
             if args.resume:
                 import stream
                 check(resolve(devices(cli),d['id'])==d,'Device changed before submission')
@@ -281,7 +291,7 @@ def _dispatch(args,report,cli,guard):
             remote_check()
             check(not report['cleanup_errors'],'Staging cleanup incomplete')
             if fast:
-                expected='preserved' if report.get('panel',{}).get('panelAction')=='bound' else 'closed'
+                expected='preserved' if args.restore_panel or report.get('panel',{}).get('panelAction')=='bound' else 'closed'
                 check(report.get('panel_release')==expected,'Check the dedicated UU panel')
         finally:
             guard.poll()
@@ -310,7 +320,7 @@ def parser():
         if name!='plan':
             sub.add_argument('--check-peer',action='store_true',help='Also require a verified direct remote route')
             sub.add_argument('--resume',action='store_true',help='Continue verified files and partial offsets via --terminal')
-            sub.add_argument('--restore-panel',action='store_true',help='Restore a matching minimized file panel without activation')
+            sub.add_argument('--restore-panel',action='store_true',help='Reuse the dedicated panel, keep it open, and allow minimized UU home')
             sub.add_argument('--panel-hwnd',type=int,help='Bind only this explicitly authorized UU file panel and leave it open')
             mode=sub.add_mutually_exclusive_group()
             mode.add_argument('--native-background',action='store_true',default=True,

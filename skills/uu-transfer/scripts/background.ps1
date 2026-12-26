@@ -5,7 +5,10 @@ if($cfg.job -cnotmatch '^[0-9a-f]{32}$' -or !$cfg.device -or $cfg.direction -not
 $script:ownedPanel=[IntPtr]::Zero
 $script:openRequested=$false
 $script:homeRestored=$false
+$script:homeKeptMinimized=$false
 $script:openingForeground=$false
+$script:openingProtected=$false
+$script:openingCount=0
 $script:panelGuard=$null
 function Invoke-Transfer {
 . "$PSScriptRoot\panel.ps1"
@@ -63,7 +66,7 @@ while($clock.Elapsed.TotalSeconds -lt $cfg.timeout){
   if($status -eq '4'){
    $seconds=[math]::Round($clock.Elapsed.TotalSeconds,5)
    if(!$jobs.GetItem($idx,4).Current.Name.Contains($cfg.job) -or !$jobs.GetItem($idx,3).Current.Name.Contains($wire)){throw 'Queue path mismatch'}
-   [pscustomobject]@{job=$cfg.job;state=$status;seconds=$seconds;panelAction=$panelAction;homeRestored=$script:homeRestored;openingForeground=$script:openingForeground;foregroundSame=($before -eq [Quiet]::GetForegroundWindow());foregroundChanges=[int]$script:changed;cursorChanges=[int]$script:delta;panelForegroundSamples=[Quiet]::Hits;foregroundSamples=[Quiet]::Samples;uuForegroundSamples=[Quiet]::AppHits;uuSamples=[Quiet]::AppSamples;uuActivationEvents=$script:panelGuard.Activations;guardBeforeVisible=$script:panelGuard.BeforeVisible}|ConvertTo-Json -Compress
+   [pscustomobject]@{job=$cfg.job;state=$status;seconds=$seconds;panelAction=$panelAction;homeRestored=$script:homeRestored;homeKeptMinimized=$script:homeKeptMinimized;openingForeground=$script:openingForeground;foregroundSame=($before -eq [Quiet]::GetForegroundWindow());foregroundChanges=[int]$script:changed;cursorChanges=[int]$script:delta;panelForegroundSamples=[Quiet]::Hits;foregroundSamples=[Quiet]::Samples;uuForegroundSamples=[Quiet]::AppHits;uuSamples=[Quiet]::AppSamples;uuActivationEvents=$script:panelGuard.Activations;openingActivationEvents=$script:openingCount;newPanel=$script:openRequested;guardBeforeVisible=($script:panelGuard.BeforeVisible -or $script:openingProtected)}|ConvertTo-Json -Compress
    return
   }
   if($status -match '失败|取消|异常|错误|^([5-9]|[1-9][0-9]+)$'){throw "Unexpected UU transfer status $status"}
@@ -74,7 +77,7 @@ throw 'UU timeout. Check queue before retry.'
 }
 
 function Close-OwnedPanel {
- if($script:openingForeground -or $panelAction -eq 'bound' -or $cfg.panelHandle -or $cfg.preserve){return 'preserved'}
+ if($script:openingForeground -or $panelAction -eq 'bound' -or $cfg.panelHandle -or ($cfg.preserve -and $script:ownedPanel -ne [IntPtr]::Zero)){return 'preserved'}
  if($script:ownedPanel -eq [IntPtr]::Zero){
     if($script:openRequested){return 'unconfirmed'}
     return 'not-opened'
@@ -87,9 +90,14 @@ function Close-OwnedPanel {
  if($q.Count -ne 1){return 'unconfirmed'}
  $grid=$q[0].GetCurrentPattern([Windows.Automation.GridPattern]::Pattern)
  $count=$grid.Current.RowCount
+ # UU reloads earlier jobs for this device even on a newly opened panel.
+ . "$PSScriptRoot\queue.ps1"
+ if(!(Confirm-BridgeQueue $grid)){return 'busy'}
+ $ours=$false
  for($i=0;$i -lt $count;$i++){
-    if($grid.GetItem($i,1).Current.Name -ne '4' -or $grid.GetItem($i,0).Current.Name -cne ('uuf-'+$cfg.job+'.zip')){return 'busy'}
+    if($grid.GetItem($i,0).Current.Name -ceq ('uuf-'+$cfg.job+'.zip')){$ours=$true}
  }
+ if($count -and !$ours){return 'preserved'}
  [uint32]$ownerId=0
  [void][Quiet]::GetWindowThreadProcessId($h,[ref]$ownerId)
  if($ownerId -ne $script:ownedProcess -or $grid.Current.RowCount -ne $count -or
