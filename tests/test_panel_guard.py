@@ -42,7 +42,7 @@ class PanelGuardTests(unittest.TestCase):
         home=make('home')
         video=make('Example Workstation')
         old=make('File Transfer')
-        path=Path(__file__).resolve().parents[1]/'skills/uu-transfer/scripts/PanelGuard.cs'
+        path=Path(__file__).resolve().parents[1]/'plugins/uu-file-bridge/skills/uu-transfer/scripts/PanelGuard.cs'
         script=r"""
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)

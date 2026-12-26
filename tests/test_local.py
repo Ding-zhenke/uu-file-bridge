@@ -3,7 +3,7 @@ import contextlib, os, queue, shutil, subprocess, sys, tempfile, threading, unit
 from pathlib import Path
 from types import SimpleNamespace as Row
 from unittest.mock import patch, MagicMock
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'skills/uu-transfer/scripts'))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'plugins/uu-file-bridge/skills/uu-transfer/scripts'))
 import bridge, direct, terminal
 
 

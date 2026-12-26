@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 from contextlib import nullcontext
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'skills/uu-transfer/scripts'))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'plugins/uu-file-bridge/skills/uu-transfer/scripts'))
 import bridge
 import route_check as route
 
@@ -16,7 +16,7 @@ class IsolationTests(unittest.TestCase):
     def test_source_integrity(self):
         cs=(route.HELPER/'UUIsolation.cs').read_bytes().replace(b'\r\n',b'\n')
         self.assertEqual(hashlib.sha256(cs).hexdigest(),route.SOURCE_HASH)
-        ps=(route.HELPER/'Start-Check.ps1').read_text()
+        ps=(route.HELPER/'UUIsolation.psm1').read_text()
         self.assertIn(route.SOURCE_HASH,ps)
         self.assertLess(ps.index('if(!$Activate)'),ps.index('-Verb RunAs'))
         self.assertIn(b'FromMinutes(3)',cs)

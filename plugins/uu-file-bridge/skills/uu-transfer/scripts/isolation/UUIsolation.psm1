@@ -1,3 +1,4 @@
+﻿function Start-UUCheck {
 # Elevation is limited to explicit installation or an explicit temporary diagnostic.
 param([switch]$Activate,[ValidateSet('Diagnostic','Install','Remove','Verify')][string]$Policy='Diagnostic',[switch]$ConfirmInstall)
 $ErrorActionPreference='Stop'
@@ -93,3 +94,6 @@ try {
 }
 if($proc -and $proc.ExitCode -ne 0){throw 'WFP helper returned an error'}
 [Console]::WriteLine('CLOSED')
+}
+
+Export-ModuleMember -Function Start-UUCheck

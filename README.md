@@ -26,7 +26,7 @@ Windows x64 · Python 3.9+ · 独立社区项目，与网易无隶属关系
 
 接收路径填写**已经存在的父目录**。第三个例子会生成 `D:\回传\曲线.csv`。源名称保持不变，遇到同名文件或文件夹时停止。文件夹内的隐藏文件和空目录会一起复制。复制正在编辑的工程前，先保存并停止写入。
 
-## 0.8.5 原生后台互传
+## 0.8.6 原生后台互传
 
 直接说明设备名、源路径和目标目录即可。插件会按设备名查找独立文件面板，检查远端标题、双栏控件和任务队列。后台面板为空或只含本插件已完成的任务时，可以接着反向传输。远控画面和文件面板按窗口分别识别。无需提供窗口编号。
 
@@ -38,16 +38,16 @@ UU 可能在新建面板时短暂切到前台一次。插件会暂停操作，�
 
 ## 运行环境
 
-在各台 Windows 电脑上使用各自已登录的 UU。首次运行 `uu.ps1` 会探测 Codex 自带 Python 或本机 Python，在当前用户目录建独立环境并下载两个依赖。无需共享账号凭据、修改全局 PATH 或在远端安装常驻服务。依赖下载需要联网，文件内容只经过 UU。
+在各台 Windows 电脑上使用各自已登录的 UU。首次运行 `Invoke-UUBridge` 会探测 Codex 自带 Python 或本机 Python，在当前用户目录建独立环境并下载两个依赖。无需共享账号凭据、修改全局 PATH 或在远端安装常驻服务。依赖下载需要联网，文件内容只经过 UU。
 
-以下命令从插件根目录执行。先用小文件验证收发。两端互换时，在新的发起端重新运行 doctor 和 plan。
+以下命令从插件根目录执行。源码仓库中的插件根目录为 `plugins/uu-file-bridge`。先用小文件验证收发。两端互换时，在新的发起端重新运行 doctor 和 plan。
 
 ```powershell
-$b = ".\skills\uu-transfer\scripts\uu.ps1"
-& $b doctor
-& $b plan --device "实验机"
-& $b pull --native-background --restore-panel --device "实验机" --source "E:\结果\曲线.csv" --dest "D:\回传"
-& $b push --native-background --restore-panel --device "实验机" --source "D:\资料" --dest "E:\收件"
+Import-Module .\skills\uu-transfer\scripts\UUFileBridge.psm1 -Force
+Invoke-UUBridge doctor
+Invoke-UUBridge plan --device "实验机"
+Invoke-UUBridge pull --native-background --restore-panel --device "实验机" --source "E:\结果\曲线.csv" --dest "D:\回传"
+Invoke-UUBridge push --native-background --restore-panel --device "实验机" --source "D:\资料" --dest "E:\收件"
 ```
 
 仅在指定纯终端模式时使用 --terminal --resume。纯终端续传无需展开 UU 窗口。接收端按内容清单生成专用 .uu- 目录。再次运行原命令时，先核对已落盘数据与源端前缀的 SHA-256，再从下一字节继续。空目录和隐藏文件随目录复制。整树校验后才改为目标名称。已有同名目标、源内容变化、校验冲突、代理检查异常或会话释放无法确认时应先排查。不要手动合并不同的暂存目录。每次命令最多尝试五次连接，默认超时 3600 秒，可指定 --timeout 86400。与 --check-peer 不能同时使用。UU 终端输出速度和稳定性取决于客户端与网络，大文件可能耗时很长。
@@ -70,7 +70,7 @@ $b = ".\skills\uu-transfer\scripts\uu.ps1"
 | 发起端 | Codex CLI、PowerShell、中文 UU 桌面客户端及同一目录的官方 `uuyc-cli.exe`。用 Git 安装时还需 Git |
 | 接收或提供文件的远端 | 设备在线，当前账号拥有 UU 终端和相应目录的读写权限。显式启用远端网络检查时还需 `psutil` |
 
-只需在发起请求的电脑上安装 Codex 插件。两台电脑都要发起请求时，分别安装。请将插件目录放在固定位置，供本地插件市场使用。
+只需在发起请求的电脑上安装 Codex 插件。两台电脑都要发起请求时，分别安装。GitHub 市场会自动管理本地副本。仅在离线安装时需要保留源码目录。
 
 ### 首次安装
 
@@ -82,36 +82,34 @@ codex plugin add uu-file-bridge@uu-file-bridge-local
 codex plugin list -m uu-file-bridge-local --json
 ~~~
 
-如果 Windows 在激活缓存时返回 error 5，先核对市场已经取得最新 main。在仓库根目录执行 `& .\repair-cache.ps1`。脚本核对官方提交和文件哈希，只补缺失文件，遇到冲突停止，保留以前版本。首次安装若尚未启用，请在 Codex 中启用 UU File Bridge。若市场注册本身失败，先解决注册问题。
+0.8.6 起，市场只安装独立的插件目录。Windows 入口和后台辅助逻辑使用 PowerShell 模块。旧版若在缓存激活时报 Windows error 5，但已注册 GitHub 市场，按下方升级步骤刷新，再运行上方安装命令。无需手工复制缓存。
 
 ### 离线源码安装
 
-解压 0.8.5 安装包，进入含本 README 的目录后执行下列命令。
+解压 0.8.6 安装包，进入含本 README 的目录后执行下列命令。
 
 ```powershell
-& .\skills\uu-transfer\scripts\uu.ps1 doctor
 codex plugin marketplace add "$((Get-Location).Path)" --json
 codex plugin add uu-file-bridge@uu-file-bridge-local --json
 ```
 
 ### 从旧版升级
 
-使用 GitHub 市场时，在各台机器上执行以下两条命令，再新开对话。
+使用 GitHub 市场时，在各台已安装的电脑上刷新市场，再检查已安装版本。
 
 ~~~powershell
 codex plugin marketplace upgrade uu-file-bridge-local
-codex plugin add uu-file-bridge@uu-file-bridge-local
+codex plugin list -m uu-file-bridge-local --json
 ~~~
 
-Git 用户在原仓库目录执行下列命令。ZIP 用户将新版解压到新的空目录，按首次安装步骤注册该目录并安装。
+使用本地路径注册的 Git 用户在原仓库目录执行下列命令。ZIP 用户将新版解压到新的空目录，按首次安装步骤注册该目录并安装。
 
 ```powershell
 git pull --ff-only
-& .\skills\uu-transfer\scripts\uu.ps1 doctor
 codex plugin add uu-file-bridge@uu-file-bridge-local --json
 ```
 
-确认安装输出中的 `version` 为 `0.8.5`，然后新开 Codex 对话，用 `$uu-transfer` 调用。已有本机规则且 UU 安装路径和代理端口保持不变时，可以继续复用规则。
+确认 installed 条目中的 `version` 为 `0.8.6`，然后新开 Codex 对话，用 `$uu-transfer` 调用。已有本机规则且 UU 安装路径和代理端口保持不变时，可以继续复用规则。
 
 ## 第一次收发
 
@@ -120,18 +118,18 @@ codex plugin add uu-file-bridge@uu-file-bridge-local --json
 3. 选择一个方向执行命令。发送端为暂存 ZIP 预留一份空间，接收端为 ZIP 和解包数据分别预留空间。使用本地磁盘绝对路径，避开符号链接和目录联接。
 
 ```powershell
-$b = ".\skills\uu-transfer\scripts\uu.ps1"
-& $b doctor
-& $b plan --device "实验机"
+Import-Module .\skills\uu-transfer\scripts\UUFileBridge.psm1 -Force
+Invoke-UUBridge doctor
+Invoke-UUBridge plan --device "实验机"
 
 # 本机发送到实验机
-& $b push --device "实验机" --source "D:\示例\波导案例" --dest "E:\收件"
+Invoke-UUBridge push --device "实验机" --source "D:\示例\波导案例" --dest "E:\收件"
 
 # 从实验机取回文件
-& $b pull --device "实验机" --source "E:\结果\曲线.csv" --dest "D:\回传"
+Invoke-UUBridge pull --device "实验机" --source "E:\结果\曲线.csv" --dest "D:\回传"
 ```
 
-如需查看当前账号的设备名称、平台和在线状态，运行 `& $b devices`。设备重名时请先在 UU 内改名。一次只执行一个收发任务。
+如需查看当前账号的设备名称、平台和在线状态，运行 `Invoke-UUBridge devices`。设备重名时请先在 UU 内改名。一次只执行一个收发任务。
 
 ## 后台传输怎样工作
 
@@ -152,14 +150,14 @@ $b = ".\skills\uu-transfer\scripts\uu.ps1"
 适用于 TYTY/Mihomo 回环代理，要求 TUN、局域网监听和透明重定向均已关闭。使用 Windows 自带的 .NET Framework 64 位 C# 编译器。请先查看 [规则源码](skills/uu-transfer/scripts/isolation/)。
 
 ```powershell
-$b = ".\skills\uu-transfer\scripts\uu.ps1"
+Import-Module .\skills\uu-transfer\scripts\UUFileBridge.psm1 -Force
 # 普通终端，安装时确认一次 Windows 权限提示
-& $b local-policy install --confirm-install
+Invoke-UUBridge local-policy install --confirm-install
 # 普通权限复查
-& $b doctor
+Invoke-UUBridge doctor
 ```
 
-已有管理员权限时，可直接执行 `& $b local-policy install`。卸载规则时，在管理员终端执行 `& $b local-policy remove`。移除插件前如需撤销规则，请先执行此命令。
+已有管理员权限时，可直接执行 `Invoke-UUBridge local-policy install`。卸载规则时，在管理员终端执行 `Invoke-UUBridge local-policy remove`。移除插件前如需撤销规则，请先执行此命令。
 
 规则仅阻止指定路径下的七个 UU 程序连接检测到的本机代理端口，覆盖 IPv4 和 IPv6 回环地址。其他应用仍按原配置运行。规则跨重启保留，可能导致只支持代理的请求失败。UU 安装路径或代理端口变化时，请重新配置。普通收发只核验已保存规则，遇到缺失或失效时停止并给出提示。
 
@@ -167,8 +165,8 @@ $b = ".\skills\uu-transfer\scripts\uu.ps1"
 
 | 命令 | 用途 |
 | --- | --- |
-| `& $b route-check` | 普通权限检查签名、编译条件及候选规则数量，仅在本机运行 |
-| `& $b route-check --activate --device "实验机"` | 明确授权后启用最长 180 秒的本机临时过滤，触发 Windows 权限确认 |
+| `Invoke-UUBridge route-check` | 普通权限检查签名、编译条件及候选规则数量，仅在本机运行 |
+| `Invoke-UUBridge route-check --activate --device "实验机"` | 明确授权后启用最长 180 秒的本机临时过滤，触发 Windows 权限确认 |
 | 追加 `--peer` | 通过临时终端读取目标设备的代理状态快照，保留远端设置 |
 
 日常复制无需运行临时诊断。`local_isolation.saved_rules_verified` 表示已核验持久规则，`uu_proxy_connections` 是采样期间观察到的 UU 代理连接数。采样有时间间隔，解读时请同时核对规则状态和 `route.alert`。

@@ -2,7 +2,7 @@
 import contextlib, json, os, sys, tempfile, unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch, call
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'skills/uu-transfer/scripts'))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'plugins/uu-file-bridge/skills/uu-transfer/scripts'))
 import bridge as b
 import background
 

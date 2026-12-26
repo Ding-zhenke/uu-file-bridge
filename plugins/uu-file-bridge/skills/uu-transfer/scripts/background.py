@@ -2,12 +2,20 @@
 import contextlib,json,os,subprocess,threading,re
 from pathlib import Path
 
+def panel_command(shell,env,action):
+    if action not in ('Watch-UUFilePanel','Invoke-UUFileTransfer'):
+        raise ValueError('Unknown panel action')
+    env['UU_PANEL_MODULE']=str(Path(__file__).with_name('UUFilePanel.psm1'))
+    return [shell,'-NoLogo','-NonInteractive','-NoProfile','-Command',
+            "$ErrorActionPreference='Stop'; Import-Module -Name $env:UU_PANEL_MODULE; "+action]
+
+
 @contextlib.contextmanager
 def hold_existing(shell,device,report):
     # Only hold a verified idle panel. EOF releases the style even if our parent exits.
-    cmd=[shell,'-NoLogo','-NonInteractive','-NoProfile','-File',str(Path(__file__).with_name('read.ps1')),
-         '-device',device,'-RestorePanel','-HoldExisting']
-    with subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+    env=dict(os.environ,UU_BRIDGE_DEVICE=device)
+    cmd=panel_command(shell,env,'Watch-UUFilePanel')
+    with subprocess.Popen(cmd,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
                           creationflags=subprocess.CREATE_NO_WINDOW) as p:
         alarm=threading.Timer(30,p.kill)
         try:
@@ -50,9 +58,9 @@ def hold_existing(shell,device,report):
 def send(shell,device,guard,remote_check,report,timeout,**task):
     env=os.environ.copy()
     env['UU_BRIDGE_TASK']=json.dumps(dict(device=device,timeout=timeout,**task))
-    script=Path(__file__).with_name('background.ps1')
+    cmd=panel_command(shell,env,'Invoke-UUFileTransfer')
     report['panel_release']='unconfirmed'
-    with subprocess.Popen([shell,'-NoLogo','-NonInteractive','-NoProfile','-File',str(script)],
+    with subprocess.Popen(cmd,
                           stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
                           creationflags=subprocess.CREATE_NO_WINDOW,env=env) as p:
         alarm=threading.Timer(85,p.kill)

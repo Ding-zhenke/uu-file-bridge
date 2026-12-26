@@ -211,8 +211,9 @@ def prepare(remove=False):
     check(os.name=='nt' and ctypes.sizeof(ctypes.c_void_p)==8,'Requires 64-bit Windows Python')
     src=(HELPER/'UUIsolation.cs').read_bytes().replace(b'\r\n',b'\n')
     check(hashlib.sha256(src).hexdigest()==SOURCE_HASH,'Unexpected WFP source')
-    cmd=[bridge.powershell(),'-NoProfile','-NonInteractive','-File',str(HELPER/'Start-Check.ps1')]
-    env=os.environ.copy()
+    cmd=[bridge.powershell(),'-NoProfile','-NonInteractive','-Command',
+         "$ErrorActionPreference='Stop'; Import-Module -Name $env:UU_CHECK_MODULE; Start-UUCheck"]
+    env=dict(os.environ,UU_CHECK_MODULE=str(HELPER/'UUIsolation.psm1'))
     if remove:return cmd,env,None,None,None,None
     cli=bridge.cli_path()
     cfg=direct.read('configs')

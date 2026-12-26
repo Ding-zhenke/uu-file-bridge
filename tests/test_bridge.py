@@ -1,7 +1,7 @@
 import os, sys, shutil, tempfile, unittest, uuid, zipfile
 from pathlib import Path
 from unittest.mock import patch
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'skills/uu-transfer/scripts'))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'plugins/uu-file-bridge/skills/uu-transfer/scripts'))
 import payload as p
 import bridge as b
 import direct

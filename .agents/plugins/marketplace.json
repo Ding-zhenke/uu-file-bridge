@@ -8,7 +8,7 @@
       "name": "uu-file-bridge",
       "source": {
         "source": "local",
-        "path": "./"
+        "path": "./plugins/uu-file-bridge"
       },
       "policy": {
         "installation": "AVAILABLE",

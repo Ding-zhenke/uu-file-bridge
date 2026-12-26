@@ -1,3 +1,4 @@
+﻿function Invoke-UUBridge {
 # Invoke the bridge using a per-user runtime. Leave PATH and the user's Python untouched.
 $ErrorActionPreference='Stop'
 $runtime=Join-Path $env:LOCALAPPDATA 'UUFileBridge\runtime'
@@ -19,4 +20,6 @@ if ((& $python -I -c $probe) -ne '1'){
     if ($LASTEXITCODE){throw 'Dependency installation failed. No UU job was submitted.'}
 }
 & $python -E -s -B "$PSScriptRoot\bridge.py" @args
-exit $LASTEXITCODE
+}
+
+Export-ModuleMember -Function Invoke-UUBridge

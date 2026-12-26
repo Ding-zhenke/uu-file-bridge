@@ -2,7 +2,7 @@
 import json, os, queue, shutil, sys, tempfile, threading, unittest, uuid
 from pathlib import Path
 from unittest.mock import patch
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'skills/uu-transfer/scripts'))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'plugins/uu-file-bridge/skills/uu-transfer/scripts'))
 import bridge
 import terminal
 import direct
@@ -124,7 +124,7 @@ class WindowsTests(unittest.TestCase):
 
     def test_panel_no_desktop_input(self):
         import re
-        scripts=sorted(bridge.HERE.glob('*.ps1'))+[bridge.HERE/'PanelGuard.cs']
+        scripts=sorted(bridge.HERE.rglob('*.psm1'))+[bridge.HERE/'PanelGuard.cs']
         self.assertGreaterEqual(len(scripts),4)
         for path in scripts:
             source=path.read_text(encoding='utf-8-sig')
@@ -142,7 +142,7 @@ class WindowsTests(unittest.TestCase):
         import subprocess
         script=r"""
 $ErrorActionPreference='Stop'
-. $env:OPEN_SCRIPT
+& (Import-Module $env:OPEN_SCRIPT -PassThru) {
 class Quiet {
  static [int]$AppHits=0
  static [int]$ticks=0
@@ -166,16 +166,17 @@ foreach($case in 'foreground','other','taken'){
  try{Wait-IdleFilePanel $panel ([IntPtr]15) 42}catch{if($_.Exception.Message -notlike 'UU *'){throw};$stopped=$true}
  if(!$stopped){throw "accepted $case"}
 }
+}
 """
         subprocess.run([shutil.which('pwsh.exe') or 'powershell.exe','-NoProfile','-NonInteractive','-Command',script],
-                       env=dict(os.environ,OPEN_SCRIPT=str(bridge.HERE/'open.ps1')),
+                       env=dict(os.environ,OPEN_SCRIPT=str(bridge.HERE/'UUFilePanel.psm1')),
                        check=True,timeout=20,creationflags=subprocess.CREATE_NO_WINDOW)
 
     def test_preserve_unrelated_queue(self):
         import subprocess
         script=r"""
 $ErrorActionPreference='Stop'
-. $env:QUEUE_SCRIPT
+& (Import-Module $env:QUEUE_SCRIPT -PassThru) {
 $id='a'*32
 $file='uuf-'+$id+'.zip'
 $grid=[pscustomobject]@{Current=@{RowCount=0}; cells=@($file,'4','',("C:\Temp\uuf-out-$id\"+$file),"D:\Temp\uuf-in-$id")}
@@ -189,9 +190,10 @@ foreach($column in 0,1,3,4){
  if(Confirm-BridgeQueue $grid){throw "accepted wrong column $column"}
  $grid.cells[$column]=$old
 }
+}
 """
         subprocess.run([shutil.which('pwsh.exe') or 'powershell.exe','-NoProfile','-NonInteractive','-Command',script],
-                       env=dict(os.environ,QUEUE_SCRIPT=str(bridge.HERE/'queue.ps1')),
+                       env=dict(os.environ,QUEUE_SCRIPT=str(bridge.HERE/'UUFilePanel.psm1')),
                        check=True,timeout=20,creationflags=subprocess.CREATE_NO_WINDOW)
 
     def test_real_powershell_frames(self):
