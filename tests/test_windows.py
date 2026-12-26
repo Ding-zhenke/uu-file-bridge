@@ -87,6 +87,20 @@ class WindowsTests(unittest.TestCase):
                     self.assertEqual(report['session_panel_activations'],0)
                 else:self.assertEqual(report,{})
 
+    def test_guard_releases_on_preparation_timeout(self):
+        import background
+        report={}
+        with patch('background.subprocess.Popen') as popen:
+            proc=popen.return_value.__enter__.return_value
+            proc.stdout.readline.return_value=b'HELD 123'
+            proc.returncode=0
+            proc.communicate.return_value=(b'EVENTS 0',b'')
+            with self.assertRaises(TimeoutError):
+                with background.hold_existing('shell','lab',report):
+                    raise TimeoutError('Cached UU receipt unavailable')
+            self.assertEqual(report['panel_guard'],'released')
+            self.assertEqual(report['session_panel_activations'],0)
+
     def test_session_panel_activation_reported(self):
         import background
         report={}

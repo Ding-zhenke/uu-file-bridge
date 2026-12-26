@@ -17,6 +17,8 @@ description: 复用网易 UU 远程 Windows 登录，向指定电脑发送文件
 
 首次运行请用 PowerShell 入口 & .\scripts\uu.ps1 doctor 自动建立本机隔离环境。用户选择纯终端时，在 push 或 pull 后使用 --terminal --resume。该模式不生成 ZIP，无需展开 UU 主窗口。中断后核对会话和目标状态，再运行相同参数，逐文件核对已接收前缀后续传。不要覆盖已有目标。纯终端续传与 --check-peer 互斥。
 
+准备回执超时时由插件在同一会话内自动重读，最多额外两次。查看 preparation_receipt_retries 和 preparation_action。不要从外层重跑整个传输命令。
+
 开窗保护由插件自动启动。不要通过切走用户前台、全局按键或移动鼠标来配合。自动复用面板时，核对 `panel_guard=released` 与 `session_panel_activations=0`。核对 `panel.guardBeforeVisible`、`uu_activation_events` 和 `panel.uuForegroundSamples`，区分打开前已保护和显示后才生效。若 `receipt.recovered=true`，说明插件已自动重读接收端并恢复校验，保留现有交付。若回执仍缺失，先核对目标文件，禁止自动重发。
 
 从本技能目录调用 `& .\scripts\uu.ps1`，或使用脚本的完整路径。复用已登录的 UU 客户端。push 和 pull 默认走原生高速模式。用户给出设备、源路径和接收目录后直接执行，不要求提供窗口编号或预先开窗。后台互传使用 `--native-background --restore-panel`，自动匹配目标设备唯一的独立文件面板，按需不激活还原该面板。用户要求文件面板保持最小化时省略还原选项。已有面板须在后台、队列为空或只含已完成的插件任务，结束后保留。未找到时从后台 UU 主页打开独立面板。使用 `--restore-panel` 时，如主页最小化且能唯一匹配设备，插件会保持主页最小化。允许首次开窗短暂激活一次，自动等待同一面板回到后台并复核身份。后续收发都保留并复用这个面板，不要在方向切换时手动关闭重开。已有后台传输授权时，不重复要求用户确认常规选设备或开窗操作。当前用户的远控画面可以在前台，禁止操作远控窗口。设备重名、窗口身份存疑、目标文件面板在前台或另有任务时停止。仅向指定窗口定向发送消息，严禁抢鼠标、全局输入、激活窗口或自动降级。只有用户明确要求纯终端时，才在 push 或 pull 后添加 `--terminal --resume`。

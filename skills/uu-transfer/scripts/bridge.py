@@ -248,6 +248,12 @@ def _dispatch(args,report,cli,guard):
         peer=_connect(stack,cli,d,job,guard,report)
         guard.ensure()
         remote_check=stack.enter_context(peer_watch(peer,job,report,args.timeout)) if args.check_peer else guard.ensure
+        def receipt_retry(action,attempt):
+            guard.ensure()
+            remote_check()
+            check(not report.get('submitted'),'Already submitted')
+            report.update(preparation_receipt_retries=attempt,preparation_action=action)
+        peer.on_receipt_retry=receipt_retry
         def send(**kwargs):
             guard.poll()
             guard.ensure()

@@ -138,33 +138,50 @@ class Remote(Term):
                 return
         raise ValueError(f'UU terminal frame integrity failure {var} {m[2]}/{len(data)}')
 
-    def receipt(self,token):
+    def receipt(self,token,*,cached=False):
         # Read only the cached ASCII reply, including after a lost completion marker.
         def read(expr,pattern,delays):
             for seconds in delays:
                 seed=uuid.uuid4().hex[:8]
-                self.line("Write-Output ('R'+'"+seed+"!'+("+expr+")+';')")
+                frame="('R'+'"+seed+"!'+("+expr+")+';')"
+                # A redraw can obscure a marker. Repeat only a read-only reply
+                # in the retry path, never the operation which produced it.
+                self.line("Write-Output ("+frame+"*2)" if cached else "Write-Output "+frame)
                 try:return self.wait('R'+seed+'!('+pattern+');',seconds,compact=True)[1]
                 except TimeoutError:pass
             raise TimeoutError('Cached UU receipt unavailable')
-        try:size=int(self.wait('DONE'+token+r':(\d+);',250,compact=True)[1])
-        except TimeoutError:size=int(read('$ufreply.Length',r'\d+',(15,30)))
-        if not 0<size<=16000:raise ValueError('Invalid receipt length')
+        progress=getattr(self,'_receipt_progress',None)
         parts=[]
-        for i in range(0,size,48):
-            n=min(48,size-i)
+        if cached and progress and progress[0]==token:
+            _,size,parts=progress
+        elif cached:
+            # DONE is a one-shot notification. The same shell still owns the reply.
+            size=int(read('$ufreply.Length',r'\d+',(3,6)))
+        else:
+            try:size=int(self.wait('DONE'+token+r':(\d+);',250,compact=True)[1])
+            except TimeoutError:size=int(read('$ufreply.Length',r'\d+',(15,30)))
+        if not 0<size<=16000:raise ValueError('Invalid receipt length')
+        # Keep only this request's prefix, including completed fallback chunks.
+        # No data is trusted until the entire reply passes the SHA-256 check.
+        self._receipt_progress=(token,size,parts)
+        width=24 if cached else 48
+        for i in range(sum(map(len,parts)),size,width):
+            n=min(width,size-i)
             try:
                 parts.append(read(f'$ufreply.Substring({i},{n})',r'[A-Za-z0-9+/=]{%d}'%n,(2,3)))
             except TimeoutError:
                 # A narrow UU console can redraw long replies. Re-read only cached metadata.
                 for j in range(i,i+n,16):
-                    width=min(i+n-j,16)
-                    parts.append(read(f'$ufreply.Substring({j},{width})',r'[A-Za-z0-9+/=]{%d}'%width,(3,6,12)))
+                    chunk=min(i+n-j,16)
+                    parts.append(read(f'$ufreply.Substring({j},{chunk})',r'[A-Za-z0-9+/=]{%d}'%chunk,(3,6,12)))
         raw=''.join(parts)
         digest=hashlib.sha256(raw.encode()).hexdigest()
         expr='[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::ASCII.GetBytes($ufreply))).Replace("-","")'
-        if read(expr+" -eq '"+digest+"'",'True|False',(3,6,12))!='True':
+        # Keep the digest check and its response on short console lines.
+        self.line("$ufdigest='';$ufdigest="+expr)
+        if read("$ufdigest -eq '"+digest+"'",'True|False',(3,6,12))!='True':
             raise ValueError('Damaged UU receipt')
+        self._receipt_progress=None
         return json.loads(base64.b64decode(raw,validate=True))
 
     def delivery(self,action,job,kwargs):
@@ -208,7 +225,20 @@ class Remote(Term):
         run="& $ufpy -I -u -c 'import zlib,sys,base64;exec(zlib.decompress(base64.b64decode(sys.argv[1])))' $ufcode $ufargs "+token
         self.line("$ufreply='';$ufreply="+run+";Write-Output ('DONE'+'"+token+":'+$ufreply.Length+';')")
         try:
-            result=self.receipt(token)
+            try:
+                result=self.receipt(token)
+            except TimeoutError:
+                if action not in ('pack','reserve'):raise
+                # No restaging, no replay of the command, and no new panel.
+                for attempt,delay in enumerate((1,3),1):
+                    time.sleep(delay)
+                    notify=getattr(self,'on_receipt_retry',None)
+                    if notify:notify(action,attempt)
+                    try:
+                        result=self.receipt(token,cached=True)
+                        break
+                    except TimeoutError:
+                        if attempt==2:raise
             if (result['token'],result['action'],result['job'])!=(token,action,job):
                 raise ValueError('Wrong UU receipt')
         except Exception as failure:

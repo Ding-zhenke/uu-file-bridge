@@ -66,6 +66,50 @@ class LocalTests(unittest.TestCase):
                 run.side_effect=list(map(response,seq))
                 with self.assertRaises(RuntimeError):direct.advanced_check()
 
+    def test_preparation_retries_only_cached_reply(self):
+        for action in ('reserve','pack'):
+            peer=terminal.Remote.__new__(terminal.Remote)
+            peer.stage=MagicMock()
+            peer.line=MagicMock()
+            peer.on_receipt_retry=MagicMock()
+            job=uuid.uuid4().hex
+            def read(token,*,cached=False):
+                if not cached:raise TimeoutError('Cached UU receipt unavailable')
+                return dict(token=token,job=job,action=action,ok=True,data='prepared')
+            peer.receipt=MagicMock(side_effect=read)
+            with patch('terminal.time.sleep'):
+                self.assertEqual(peer.call(action,job),'prepared')
+            peer.stage.assert_called_once()
+            peer.line.assert_called_once()
+            peer.on_receipt_retry.assert_called_once_with(action,1)
+            calls=peer.receipt.call_args_list
+            self.assertEqual(len(calls),2)
+            self.assertEqual(calls[0].args,calls[1].args)
+
+    def test_preparation_exhaustion_rolls_back_once(self):
+        for failure,want in [(TimeoutError,3),(EOFError,1),(ValueError,1)]:
+            peer=terminal.Remote.__new__(terminal.Remote)
+            peer.stage=MagicMock()
+            peer.line=MagicMock()
+            peer.wait=MagicMock()
+            peer.receipt=MagicMock(side_effect=failure)
+            with patch('terminal.time.sleep'),self.assertRaises(failure):
+                peer.call('pack',uuid.uuid4().hex)
+            self.assertEqual(peer.receipt.call_count,want)
+            commands=[a.args[0] for a in peer.line.call_args_list]
+            self.assertEqual(sum('$ufreply=' in x for x in commands),1)
+            self.assertEqual(sum(' rollback ' in x for x in commands),1)
+
+    def test_cached_reply_requires_same_job_and_token(self):
+        peer=terminal.Remote.__new__(terminal.Remote)
+        peer.stage=MagicMock()
+        peer.line=MagicMock()
+        peer.wait=MagicMock()
+        peer.receipt=MagicMock(side_effect=[TimeoutError,dict(token='stale',action='reserve',job='stale')])
+        with patch('terminal.time.sleep'),self.assertRaisesRegex(ValueError,'Wrong UU receipt'):
+            peer.call('reserve',uuid.uuid4().hex)
+        self.assertEqual(peer.receipt.call_count,2)
+
     def test_fold(self):
         peer=terminal.Remote.__new__(terminal.Remote)
         peer.cache='Ra!abc\r\n\x1b[32m123;'
@@ -107,8 +151,21 @@ class LocalTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp,Pipe() as peer:
             src=Path(tmp)/'test.txt'
             src.write_text('sample')
+            # Lose a later frame, including all its small fallback reads.
+            # A retry must continue at that offset using the original reply.
             job=uuid.uuid4().hex
+            original_wait=peer.wait
+            def lost_frame(pat,timeout=30,**kw):
+                if pat.startswith('R') and 'Substring(96,' in peer.commands[-1] and '*2)' not in peer.commands[-1]:
+                    raise TimeoutError
+                return original_wait(pat,timeout,**kw)
+            peer.wait=lost_frame
+            peer.on_receipt_retry=MagicMock()
             result=peer.call('pack',job,source=str(src))
+            peer.wait=original_wait
+            peer.on_receipt_retry.assert_called_once_with('pack',1)
+            self.assertEqual(sum('Substring(0,' in s for s in peer.commands),1)
+            self.assertTrue(any('Substring(96,24)' in s for s in peer.commands))
             self.assertEqual(sum('$ufreply=' in s for s in peer.commands),1)
             self.assertEqual(peer.lost,2)
             self.assertTrue(any('Substring(48,16)' in line for line in peer.commands))

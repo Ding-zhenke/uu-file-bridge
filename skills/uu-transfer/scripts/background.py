@@ -22,11 +22,20 @@ def hold_existing(shell,device,report):
             match=re.fullmatch(rb'HELD ([1-9][0-9]*)',status)
             if not match:raise RuntimeError('Existing UU file panel unavailable or busy')
             report['panel_guard']='held'
-            yield int(match[1])
-            out,_=p.communicate(input=b'END\n',timeout=12)
-            events=re.fullmatch(rb'EVENTS ([0-9]+)',out.strip())
-            if events:report['session_panel_activations']=int(events[1])
-            report['panel_guard']='released'
+            try:
+                yield int(match[1])
+            finally:
+                # Collect the guard result even when preparation rolled back.
+                report['panel_guard']='unconfirmed'
+                try:
+                    out,_=p.communicate(input=b'END\n',timeout=12)
+                except (OSError,subprocess.TimeoutExpired):
+                    events=None
+                else:
+                    events=re.fullmatch(rb'EVENTS ([0-9]+)',out.strip())
+                    if events:
+                        report['session_panel_activations']=int(events[1])
+                        report['panel_guard']='released'
             if p.returncode or not events or int(events[1]):
                 raise RuntimeError('UU file panel changed or activated. Check receipt before retrying.')
         finally:
