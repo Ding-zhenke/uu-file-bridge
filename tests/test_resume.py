@@ -32,6 +32,14 @@ class Local:
             m=re.search(pattern,data)
             if m:return m
 class ResumeTests(unittest.TestCase):
+    def test_release_throttle_only_rechecks_status(self):
+        dev=dict(id='example',name='lab',online=True,platform='Windows')
+        report={'stage':'verified'}
+        with patch.object(bridge,'devices',return_value=[dev]),patch.object(bridge,'terminal_present',side_effect=[TimeoutError(),False]) as status,patch.object(bridge,'query') as query,patch('bridge.time.sleep'):
+            bridge.release_session('cli',dev,'uuf-aaaaaaaaaaaa-1',report)
+            self.assertEqual(status.call_count,2)
+            query.assert_not_called()
+            self.assertEqual(report,dict(stage='verified',terminal_release='closed'))
     def test_only_retry_after_release(self):
         args=SimpleNamespace(timeout=3600)
         for release,alert,retries in [('closed',False,2),('closed',True,1),('unconfirmed',False,1)]:

@@ -176,13 +176,21 @@ def terminal_present(cli,device_id,name):
     return includes(items)
 
 
-def release_session(cli,device,name,report):
+def release_session(cli,device,name,report,guard=None):
     report['terminal_release']='unconfirmed'
     check(re.fullmatch(r'uuf-[0-9a-f]{12}-[12]',name),'Invalid job session')
-    check(resolve(devices(cli),device['id'])==device,'Device changed before release check')
-    if terminal_present(cli,device['id'],name):
+    def present():
+        for attempt in range(3):
+            if guard:guard.ensure()
+            check(resolve(devices(cli),device['id'])==device,'Device changed before release check')
+            try:return terminal_present(cli,device['id'],name)
+            except TimeoutError:
+                if attempt==2:raise
+                time.sleep(30*(attempt+1))
+    if present():
+        if guard:guard.ensure()
         query(cli,'term','-d',device['id'],'kill',name)
-        check(not terminal_present(cli,device['id'],name),'UU terminal still present')
+        check(not present(),'UU terminal still present')
     report['terminal_release']='closed'
 
 
@@ -197,7 +205,7 @@ def _connect(stack,cli,device,job,guard,report):
         guard.ensure()
         with contextlib.ExitStack() as attempt_stack:
             report['terminal_release']='unconfirmed'
-            attempt_stack.callback(release_session,cli,device,name,report)
+            attempt_stack.callback(release_session,cli,device,name,report,guard)
             try:
                 peer=Remote(cli,device['id'],name)
                 peer.check_peer=report.get('check_peer',False)

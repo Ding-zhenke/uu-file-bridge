@@ -26,7 +26,7 @@ Windows x64 · Python 3.9+ · 独立社区项目，与网易无隶属关系
 
 接收路径填写**已经存在的父目录**。第三个例子会生成 `D:\回传\曲线.csv`。源名称保持不变，遇到同名文件或文件夹时停止。文件夹内的隐藏文件和空目录会一起复制。复制正在编辑的工程前，先保存并停止写入。
 
-## 0.8.0 跨设备续传
+## 0.8.1 跨设备续传
 
 在各台 Windows 电脑上使用各自已登录的 UU。首次运行 `uu.ps1` 会探测 Codex 自带 Python 或本机 Python，在当前用户目录建独立环境并下载两个依赖。无需共享账号凭据、修改全局 PATH 或在远端安装常驻服务。依赖下载需要联网，文件内容只经过 UU。
 
@@ -72,9 +72,11 @@ codex plugin add uu-file-bridge@uu-file-bridge-local
 codex plugin list -m uu-file-bridge-local --json
 ~~~
 
+如果 Windows 在激活缓存时返回 error 5，先核对市场已经取得最新 main。在仓库根目录执行 `& .\repair-cache.ps1`。脚本核对官方提交和文件哈希，只补缺失文件，遇到冲突停止，保留以前版本。首次安装若尚未启用，请在 Codex 中启用 UU File Bridge。若市场注册本身失败，先解决注册问题。
+
 ### 离线源码安装
 
-解压 0.8.0 安装包，进入含本 README 的目录后执行下列命令。
+解压 0.8.1 安装包，进入含本 README 的目录后执行下列命令。
 
 ```powershell
 & .\skills\uu-transfer\scripts\uu.ps1 doctor
@@ -99,7 +101,7 @@ git pull --ff-only
 codex plugin add uu-file-bridge@uu-file-bridge-local --json
 ```
 
-确认安装输出中的 `version` 为 `0.8.0`，然后新开 Codex 对话，用 `$uu-transfer` 调用。已有本机规则且 UU 安装路径和代理端口保持不变时，可以继续复用规则。
+确认安装输出中的 `version` 为 `0.8.1`，然后新开 Codex 对话，用 `$uu-transfer` 调用。已有本机规则且 UU 安装路径和代理端口保持不变时，可以继续复用规则。
 
 ## 第一次收发
 
