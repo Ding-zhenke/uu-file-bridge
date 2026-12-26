@@ -57,8 +57,38 @@ class WindowsTests(unittest.TestCase):
         self.assertGreaterEqual(len(scripts),4)
         for path in scripts:
             source=path.read_text(encoding='utf-8-sig')
+            if path.name=='PanelGuard.cs':
+                # Only the explicit minimized-panel restore can display a window.
+                self.assertIn('const int ShowNoActivate=4;',source)
+                self.assertIn('if(!pinned || !Protects(h) || !IsIconic(h)',source)
+                self.assertEqual(source.count('ShowWindow(h,ShowNoActivate);'),1)
+                source=source.replace('extern bool ShowWindow(IntPtr h,int mode);','')
+                source=source.replace('ShowWindow(h,ShowNoActivate);','')
             self.assertNotRegex(source,re.compile(r'SetCursorPos|mouse_event|keybd_event|SendInput|SetForegroundWindow|SetFocus|AttachThreadInput|ShowWindow|Clipboard|SendKeys|SwitchToThisWindow|SetActiveWindow|\.SetValue\(',re.I))
             self.assertNotRegex(source,r'(?i)\b[A-Z]{2,12}-\d{8}[A-Z]{3,8}\b')
+
+    def test_preserve_unrelated_queue(self):
+        import subprocess
+        script=r"""
+$ErrorActionPreference='Stop'
+. $env:QUEUE_SCRIPT
+$id='a'*32
+$file='uuf-'+$id+'.zip'
+$grid=[pscustomobject]@{Current=@{RowCount=0}; cells=@($file,'4','',("C:\Temp\uuf-out-$id\"+$file),"D:\Temp\uuf-in-$id")}
+$grid|Add-Member ScriptMethod GetItem {param($r,$c) @{Current=@{Name=$this.cells[$c]}}}
+if(!(Confirm-BridgeQueue $grid)){throw 'empty'}
+$grid.Current.RowCount=1
+if(!(Confirm-BridgeQueue $grid)){throw 'completed'}
+foreach($column in 0,1,3,4){
+ $old=$grid.cells[$column]
+ $grid.cells[$column]='other'
+ if(Confirm-BridgeQueue $grid){throw "accepted wrong column $column"}
+ $grid.cells[$column]=$old
+}
+"""
+        subprocess.run([shutil.which('pwsh.exe') or 'powershell.exe','-NoProfile','-NonInteractive','-Command',script],
+                       env=dict(os.environ,QUEUE_SCRIPT=str(bridge.HERE/'queue.ps1')),
+                       check=True,timeout=20,creationflags=subprocess.CREATE_NO_WINDOW)
 
     def test_real_powershell_frames(self):
         import socket

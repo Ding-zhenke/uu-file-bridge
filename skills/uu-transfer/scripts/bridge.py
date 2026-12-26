@@ -255,7 +255,9 @@ def _dispatch(args,report,cli,guard):
                 def authorize():
                     check(resolve(devices(cli),d['id'])==d,'Device changed while preparing the panel')
                     remote_check()
-                result=background.send(powershell(),d['name'],guard,authorize,report,args.timeout,**kwargs)
+                result=background.send(powershell(),d['name'],guard,authorize,report,args.timeout,
+                                       panelHandle=args.panel_hwnd,restorePanel=args.restore_panel,
+                                       preserve=bool(args.panel_hwnd),**kwargs)
             else:
                 result=wire(peer,guard,args.timeout,**kwargs)
             guard.poll()
@@ -278,7 +280,9 @@ def _dispatch(args,report,cli,guard):
                 transfer(args.command,args.source,args.dest,guarded_call,send,report)
             remote_check()
             check(not report['cleanup_errors'],'Staging cleanup incomplete')
-            if fast:check(report.get('panel_release')=='closed','Check the dedicated UU panel')
+            if fast:
+                expected='preserved' if report.get('panel',{}).get('panelAction')=='bound' else 'closed'
+                check(report.get('panel_release')==expected,'Check the dedicated UU panel')
         finally:
             guard.poll()
             report['route']=dict(guard.report,samples=guard.count,alert=bool(guard.error))
@@ -306,6 +310,8 @@ def parser():
         if name!='plan':
             sub.add_argument('--check-peer',action='store_true',help='Also require a verified direct remote route')
             sub.add_argument('--resume',action='store_true',help='Continue verified files and partial offsets via --terminal')
+            sub.add_argument('--restore-panel',action='store_true',help='Restore a matching minimized file panel without activation')
+            sub.add_argument('--panel-hwnd',type=int,help='Bind only this explicitly authorized UU file panel and leave it open')
             mode=sub.add_mutually_exclusive_group()
             mode.add_argument('--native-background',action='store_true',default=True,
                               help='Open a dedicated UU transfer panel in the background (default)')
@@ -340,6 +346,10 @@ def run_resumable(args,report):
 
 def main():
     args=parser().parse_args()
+    if getattr(args,'restore_panel',False) and not args.native_background:
+        parser().error('--restore-panel requires native mode')
+    if getattr(args,'panel_hwnd',None) is not None and (not args.native_background or args.panel_hwnd<=0):
+        parser().error('--panel-hwnd requires a positive handle and native mode')
     if getattr(args,'resume',False) and (args.native_background or args.check_peer):
         parser().error('--resume requires --terminal and does not support --check-peer')
     report={}

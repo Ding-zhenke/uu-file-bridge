@@ -96,8 +96,8 @@ class LocalTests(unittest.TestCase):
                 if pat.startswith('A') and getattr(self,'drop',0)>0:
                     self.drop-=1
                     raise TimeoutError
-                if pat.startswith('DONE') or ('Substring(48,' in self.commands[-1] and not hasattr(self,'lost')):
-                    if not pat.startswith('DONE'):self.lost=True
+                if pat.startswith('DONE') or ('Substring(48,48)' in self.commands[-1] and getattr(self,'lost',0)<2):
+                    if not pat.startswith('DONE'):self.lost=getattr(self,'lost',0)+1
                     raise TimeoutError
                 return super().wait(pat,min(timeout,10),**kw)
             def close(self):
@@ -110,7 +110,8 @@ class LocalTests(unittest.TestCase):
             job=uuid.uuid4().hex
             result=peer.call('pack',job,source=str(src))
             self.assertEqual(sum('$ufreply=' in s for s in peer.commands),1)
-            self.assertTrue(peer.lost)
+            self.assertEqual(peer.lost,2)
+            self.assertTrue(any('Substring(48,16)' in line for line in peer.commands))
             self.assertTrue(peer.call('clean',job,role='out',sha=result['sha']))
             job=uuid.uuid4().hex
             with patch.object(peer,'receipt',side_effect=TimeoutError),self.assertRaises(TimeoutError):

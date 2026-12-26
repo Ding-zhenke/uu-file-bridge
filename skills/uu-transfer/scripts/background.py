@@ -18,6 +18,8 @@ def send(shell,device,guard,remote_check,report,timeout,**task):
             alarm.cancel()
             if ready!=('READY '+task['job']).encode():
                 _,err=p.communicate(timeout=10)
+                detail=re.search(rb'(?m)^PANEL_REASON=([^\r\n]+)',err)
+                if detail:raise RuntimeError(detail[1].decode('utf8','replace'))
                 raise RuntimeError('UU panel unavailable. Check existing panels and background device visibility.')
             remote_check()
             guard.poll()

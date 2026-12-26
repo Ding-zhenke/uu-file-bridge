@@ -14,7 +14,7 @@ function Open-TransferPanel {
  $owner=$a.Current.ProcessId
  Add-Type -Path (Join-Path $PSScriptRoot 'PanelGuard.cs')
  $script:panelGuard=[PanelGuard]::new($h,[uint32]$owner,'文件传输')
- [Quiet]::WatchApp($owner)
+ [Quiet]::WatchWindow($h)
  . "$PSScriptRoot\panel.ps1"
  function Check-Window {
     [uint32]$current=0
@@ -45,7 +45,7 @@ function Open-TransferPanel {
  $script:panelGuard.Arm()
  $script:openRequested=$true
  Target-Control $entry[0]
- foreach($i in 1..40){
+ foreach($i in 1..100){
     Start-Sleep -Milliseconds 300
     $found=@(Find-Panel)
     if($found.Count -gt 1){throw 'Ambiguous transfer windows'}
@@ -58,7 +58,10 @@ function Open-TransferPanel {
        $ready=@(Desc $found[0]|Where-Object {$_.Current.ClassName -like '*FileListTableView'})
        if($ready.Count -eq 2){
            Start-Sleep -Milliseconds 650
-           if(!$script:panelGuard.Protects($ph)){throw 'UU panel protection unavailable. No transfer submitted.'}
+           $confirmed=@(Find-Panel)
+           if($confirmed.Count -ne 1 -or $confirmed[0].Current.NativeWindowHandle -ne $ph.ToInt64() -or
+              $confirmed[0].Current.ProcessId -ne $owner -or $confirmed[0].Current.IsOffscreen -or
+              !$script:panelGuard.BindVerifiedPanel($ph)){throw "UU panel protection unavailable. No transfer submitted. matches=$($confirmed.Count) off=$($found[0].Current.IsOffscreen) $($script:panelGuard.Report($ph))"}
            return $found[0]
        }
     }

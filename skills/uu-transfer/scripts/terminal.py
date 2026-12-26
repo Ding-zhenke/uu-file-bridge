@@ -153,11 +153,18 @@ class Remote(Term):
         parts=[]
         for i in range(0,size,48):
             n=min(48,size-i)
-            parts.append(read(f'$ufreply.Substring({i},{n})',r'[A-Za-z0-9+/=]{%d}'%n,(3,6,12)))
+            try:
+                parts.append(read(f'$ufreply.Substring({i},{n})',r'[A-Za-z0-9+/=]{%d}'%n,(2,3)))
+            except TimeoutError:
+                # A narrow UU console can redraw long replies. Re-read only cached metadata.
+                for j in range(i,i+n,16):
+                    width=min(i+n-j,16)
+                    parts.append(read(f'$ufreply.Substring({j},{width})',r'[A-Za-z0-9+/=]{%d}'%width,(3,6,12)))
         raw=''.join(parts)
-        digest=read('[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::ASCII.GetBytes($ufreply))).Replace("-","")',
-                    r'[A-F0-9]{64}',(3,6,12))
-        if hashlib.sha256(raw.encode()).hexdigest()!=digest.lower():raise ValueError('Damaged UU receipt')
+        digest=hashlib.sha256(raw.encode()).hexdigest()
+        expr='[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::ASCII.GetBytes($ufreply))).Replace("-","")'
+        if read(expr+" -eq '"+digest+"'",'True|False',(3,6,12))!='True':
+            raise ValueError('Damaged UU receipt')
         return json.loads(base64.b64decode(raw,validate=True))
 
     def delivery(self,action,job,kwargs):
@@ -169,18 +176,23 @@ class Remote(Term):
         expected=hashlib.sha256(json.dumps([token,job,action,data],sort_keys=True).encode()).hexdigest()
         self.stage('ufargs',encode(json.dumps(dict(action=action,job=job,**kwargs)).encode()))
         run="& $ufpy -I -u -c 'import zlib,sys,base64;exec(zlib.decompress(base64.b64decode(sys.argv[1])))' $ufcode $ufargs "+token
-        for trial,timeout in enumerate((8,10,12) if action=='deliver' else (60,120,60)):
-            key=uuid.uuid4().hex[:8]
-            prefix="$ufack='';$ufack="+run+";" if trial==0 else ''
-            self.line(prefix+"Write-Output ('A'+'"+key+"!'+($ufack -replace '^(.{32})(.{32})$',('$1'+[Environment]::NewLine+'$2'))+';')")
-            try:
-                ack=self.wait('A'+key+r'!([a-f0-9]{64}|FAILED);',timeout,compact=True)[1]
-            except TimeoutError:
-                continue
-            if ack=='FAILED':raise RuntimeError('Remote '+action+' verification failed')
-            if ack==expected:return data
-            raise ValueError('Invalid delivery receipt digest')
-        raise TimeoutError('No delivery receipt')
+        self.line("$ufack='';$ufack="+run)
+        # Read the full digest in short frames without replaying the delivery.
+        parts=[]
+        for offset in (0,32):
+            for timeout in ((8,10,12) if action=='deliver' or offset else (60,120,60)):
+                key=uuid.uuid4().hex[:8]
+                self.line("Write-Output ('A'+'"+key+"!'+$(if($ufack -cmatch '^[a-f0-9]{64}$'){$ufack.Substring("+str(offset)+",32)}else{'FAILED'})+';')")
+                try:
+                    ack=self.wait('A'+key+r'!([a-f0-9]{32}|FAILED);',timeout,compact=True)[1]
+                except TimeoutError:
+                    continue
+                if ack=='FAILED':raise RuntimeError('Remote '+action+' verification failed')
+                parts.append(ack)
+                break
+            else:raise TimeoutError('No delivery receipt')
+        if ''.join(parts)!=expected:raise ValueError('Invalid delivery receipt digest')
+        return data
 
     def call(self,action,job,**kwargs):
         if action=='deliver':

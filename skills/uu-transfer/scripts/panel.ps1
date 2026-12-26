@@ -1,5 +1,9 @@
 ﻿function Deliver-Message([int]$message,[long]$w,[long]$lp) {
  $res=[IntPtr]::Zero
+ [uint32]$ownerNow=0
+ [void][Quiet]::GetWindowThreadProcessId($h,[ref]$ownerNow)
+ if($ownerNow -notin $ids -or $a.Current.NativeWindowHandle -ne $h.ToInt64() -or
+    $a.Current.ClassName -notmatch '(HomePageMainWindow|FileTransferMainWindow)$'){throw 'Unexpected window identity'}
  if($message -ne 514 -and ([Quiet]::AppHits -or ($script:panelGuard -and !$script:panelGuard.Healthy) -or [Quiet]::Hits -gt 0 -or [Quiet]::GetForegroundWindow() -eq $h)){throw 'panel became foreground'}
  if([Quiet]::SendMessageTimeoutW($h,$message,[IntPtr]$w,[IntPtr]$lp,2,1500,[ref]$res) -eq [IntPtr]::Zero){throw 'message not processed'}
 }
@@ -35,7 +39,8 @@ function Set-Directory($i,$path) {
   Deliver-Message 256 8 917505
   Deliver-Message 257 8 3222142977
  }
- if((Read-PathBox $i).Length -ne 0){throw 'path clearing failed'}
+ Start-Sleep -Milliseconds 220
+ if((Read-PathBox $i).Length -ne 0){throw "path clearing failed, side=$i original=$($old.Length) current=$((Read-PathBox $i).Length)"}
  foreach($ch in $path.ToCharArray()){Deliver-Message 258 ([int]$ch) 1}
  Start-Sleep -Milliseconds 110
  if((Read-PathBox $i) -cne $path){throw 'value rejected'}

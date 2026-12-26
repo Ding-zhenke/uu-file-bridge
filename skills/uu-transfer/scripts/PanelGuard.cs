@@ -28,8 +28,12 @@ public sealed class PanelGuard : IDisposable {
     [DllImport("user32.dll")] static extern int GetMessageW(IntPtr m,IntPtr h,uint low,uint high);
     [DllImport("user32.dll")] static extern bool PostThreadMessageW(uint id,uint code,IntPtr w,IntPtr l);
     readonly uint owner,ui;
+    readonly IntPtr homeWindow;
+    readonly bool pinned;
     readonly Thread thread;
     readonly HashSet<IntPtr> existing=new HashSet<IntPtr>();
+    readonly HashSet<IntPtr> wasForeground=new HashSet<IntPtr>();
+    IntPtr verified;
     readonly ManualResetEvent ready=new ManualResetEvent(false);
     readonly Notify callback;
     readonly string title;
@@ -41,11 +45,12 @@ public sealed class PanelGuard : IDisposable {
     public int Activations { get { return Volatile.Read(ref hits); } }
     public bool BeforeVisible { get { return Volatile.Read(ref early)!=0; } }
     public bool Healthy { get { return !failed && thread.IsAlive && Activations==0; } }
-    public PanelGuard(IntPtr home,uint pid,string label){
+    public PanelGuard(IntPtr home,uint pid,string label):this(home,pid,label,false){}
+    public PanelGuard(IntPtr home,uint pid,string label,bool bind){
         uint who;
         ui=GetWindowThreadProcessId(home,out who);
         if(ui==0 || who!=pid || label.Length==0)throw new InvalidOperationException("Unexpected UU owner");
-        owner=pid;title=label;
+        owner=pid;title=label;homeWindow=home;pinned=bind;
         callback=OnEvent;
         thread=new Thread(Watch);thread.IsBackground=true;thread.Start();
         if(!ready.WaitOne(2500) || !Healthy){Dispose();throw new InvalidOperationException("Window observer unavailable");}
@@ -53,14 +58,22 @@ public sealed class PanelGuard : IDisposable {
     public void Arm(){
         uint who;
         IntPtr front=GetForegroundWindow();
-        if(!Healthy || front==IntPtr.Zero || GetWindowThreadProcessId(front,out who)==0 || who==owner)
-            throw new InvalidOperationException("Keep UU in the background");
+        if(!Healthy || front==IntPtr.Zero || GetWindowThreadProcessId(front,out who)==0 || front==homeWindow)
+            throw new InvalidOperationException("Keep the UU home window in the background");
         armed=true;
+        if(pinned){
+            if(!Match(homeWindow) || !IsWindowVisible(homeWindow))throw new InvalidOperationException("Invalid bound file window");
+            OnEvent(IntPtr.Zero,Show,homeWindow,0,0,ui,0);
+            if(!Protects(homeWindow))throw new InvalidOperationException("Cannot protect the bound panel");
+        }
     }
     bool Match(IntPtr h){
         uint pid;
         if(h==IntPtr.Zero || GetWindowThreadProcessId(h,out pid)!=ui || pid!=owner ||
-           GetAncestor(h,2)!=h || existing.Contains(h))return false;
+           GetAncestor(h,2)!=h)return false;
+        if(pinned)return h==homeWindow;
+        if(existing.Contains(h))return false;
+        if(h==Interlocked.CompareExchange(ref verified,IntPtr.Zero,IntPtr.Zero))return true;
         StringBuilder s=new StringBuilder(256);
         GetClassNameW(h,s,256);
         string cls=s.ToString();
@@ -72,7 +85,13 @@ public sealed class PanelGuard : IDisposable {
     }
     void OnEvent(IntPtr hook,uint ev,IntPtr h,int obj,int child,uint tid,uint stamp){
         try{
-            if(ev==Foreground){Interlocked.Increment(ref hits);return;}
+            if(ev==Foreground){
+                lock(wasForeground)wasForeground.Add(h);
+                // UU video sessions share the same process. Only track our own windows.
+                if(h!=IntPtr.Zero && (h==attached || (attached==IntPtr.Zero && h==homeWindow) ||
+                   (armed && Match(h)))) Interlocked.Increment(ref hits);
+                return;
+            }
             if(!armed || stop || failed || obj!=0 || child!=0 || tid!=ui)return;
             if(ev==Destroy){
                 if(h==attached){prepared=false;attached=IntPtr.Zero;changed=false;armed=false;}
@@ -93,12 +112,46 @@ public sealed class PanelGuard : IDisposable {
                 if(invisible)Interlocked.Exchange(ref early,1);
                 prepared=true;
             }
-            if(IsWindowVisible(h) && !Bottom(h))failed=true;
+            if(!pinned && IsWindowVisible(h) && !Bottom(h))failed=true;
         }catch{failed=true;}
+    }
+    const int ShowNoActivate=4;
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h,int mode);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    public void RestoreBoundPanel(){
+        IntPtr h=homeWindow;
+        if(!pinned || !Protects(h) || !IsIconic(h) || !Bottom(h) || !Protects(h))
+            throw new InvalidOperationException("Cannot restore a non-bound file panel");
+        ShowWindow(h,ShowNoActivate);
+        if(!Protects(h) || !Bottom(h))
+            throw new InvalidOperationException("File panel restoration interrupted");
     }
     static bool Bottom(IntPtr h){
         // HWND_BOTTOM, SWP_NOACTIVATE, no resize/move, no owner reordering.
         return SetWindowPos(h,new IntPtr(1),0,0,0,0,NoActivateBottom);
+    }
+    // Qt may expose the transfer title through UI Automation only. The caller
+    // must first verify the file-window class, target label and both file grids.
+    public string Report(IntPtr h){
+        uint pid;
+        uint tid=GetWindowThreadProcessId(h,out pid);
+        lock(wasForeground)
+          return String.Format("armed={0} healthy={1} existing={2} thread={3} owner={4} top={5} seen={6} visible={7} attached={8} style={9} early={10}",
+              armed,Healthy,existing.Contains(h),tid==ui,pid==owner,GetAncestor(h,2)==h,
+              wasForeground.Contains(h),IsWindowVisible(h),h==attached,(GetWindowLongW(h,ExStyle)&NoActivate)!=0,BeforeVisible);
+    }
+    public bool BindVerifiedPanel(IntPtr h){
+        uint pid;
+        lock(wasForeground){
+            if(!armed || !Healthy || h==IntPtr.Zero || h==homeWindow || existing.Contains(h) ||
+               GetWindowThreadProcessId(h,out pid)!=ui || pid!=owner || GetAncestor(h,2)!=h ||
+               wasForeground.Contains(h) || GetForegroundWindow()==h || !IsWindowVisible(h) ||
+               (attached!=IntPtr.Zero && attached!=h))return false;
+            if(Protects(h))return true;
+            Interlocked.Exchange(ref verified,h);
+            OnEvent(IntPtr.Zero,Show,h,0,0,ui,0);
+            return Protects(h);
+        }
     }
     public bool Protects(IntPtr h){
         return Healthy && prepared && h!=IntPtr.Zero && h==Interlocked.CompareExchange(ref attached,IntPtr.Zero,IntPtr.Zero) &&

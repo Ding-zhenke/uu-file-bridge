@@ -20,6 +20,7 @@ $dest=$grids[$to]
 if(!(($cfg.source).EndsWith('\uuf-out-'+$cfg.job)) -or !(($cfg.receive).EndsWith('\uuf-in-'+$cfg.job))){throw 'staging mismatch'}
 function Confirm-Staging {
  Check-Window
+ if($panelAction -eq 'bound' -and !(Confirm-BridgeQueue $jobs)){throw 'Requested panel queue changed'}
  if((Read-PathBox $from).TrimEnd('\') -ine $cfg.source -or (Read-PathBox $to).TrimEnd('\') -ine $cfg.receive){throw 'directory changed'}
  if($source.Current.RowCount -ne 1 -or $source.GetItem(0,0).Current.Name -cne $wire -or $dest.Current.RowCount -ne 0){throw 'unexpected staged items'}
  if($walker.GetParent($sendbtn).Current.ClassName -notlike $kind){throw 'send direction mismatch'}
@@ -71,6 +72,7 @@ throw 'UU timeout. Check queue before retry.'
 }
 
 function Close-OwnedPanel {
+ if($panelAction -eq 'bound' -or $cfg.panelHandle -or $cfg.preserve){return 'preserved'}
  if($script:ownedPanel -eq [IntPtr]::Zero){
     if($script:openRequested){return 'unconfirmed'}
     return 'not-opened'
@@ -84,7 +86,7 @@ function Close-OwnedPanel {
  $grid=$q[0].GetCurrentPattern([Windows.Automation.GridPattern]::Pattern)
  $count=$grid.Current.RowCount
  for($i=0;$i -lt $count;$i++){
-    if($grid.GetItem($i,1).Current.Name -ne '4'){return 'busy'}
+    if($grid.GetItem($i,1).Current.Name -ne '4' -or $grid.GetItem($i,0).Current.Name -cne ('uuf-'+$cfg.job+'.zip')){return 'busy'}
  }
  [uint32]$ownerId=0
  [void][Quiet]::GetWindowThreadProcessId($h,[ref]$ownerId)
@@ -100,8 +102,18 @@ function Close-OwnedPanel {
 }
 
 try {
- . "$PSScriptRoot\read.ps1" -device $cfg.device -OpenIfMissing
+ if($cfg.panelHandle){
+   . "$PSScriptRoot\read.ps1" -device $cfg.device -PanelHandle $cfg.panelHandle -RestorePanel:([bool]$cfg.restorePanel)
+ }else{
+   . "$PSScriptRoot\read.ps1" -device $cfg.device -OpenIfMissing -RestorePanel:([bool]$cfg.restorePanel)
+ }
  Invoke-Transfer
+} catch {
+ $why=$_.Exception.Message
+ if($why -match '^(UU |path clearing failed|Requested |Transfer window|control |unexpected |value rejected|panel |One |Target device|not selected|Existing transfer|staging mismatch|directory changed|No matching|bad position|Background protection)'){
+    [Console]::Error.WriteLine("PANEL_REASON=$why")
+ }
+ throw
 } finally {
  try {$release=Close-OwnedPanel} catch {$release='unconfirmed'}
  if($script:panelGuard){

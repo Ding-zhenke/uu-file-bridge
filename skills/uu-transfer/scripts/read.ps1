@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory=$true)][string]$device,[switch]$OpenIfMissing)
+﻿param([Parameter(Mandatory=$true)][string]$device,[switch]$OpenIfMissing,[long]$PanelHandle=0,[switch]$RestorePanel)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
 Add-Type -AssemblyName System.Drawing
@@ -10,13 +10,13 @@ public static class Quiet {
  private static int n, hits;
  private static IntPtr panel;
  private static int appSamples, appHits;
- public static void WatchApp(uint process){
+ private static IntPtr monitored;
+ public static void WatchWindow(IntPtr hwnd){
+    monitored=hwnd;
     sample=new System.Threading.Timer(_=>{
        IntPtr front=GetForegroundWindow();
-       uint owner;
-       GetWindowThreadProcessId(front,out owner);
        System.Threading.Interlocked.Increment(ref appSamples);
-       if(owner==process)System.Threading.Interlocked.Increment(ref appHits);
+       if(front==monitored)System.Threading.Interlocked.Increment(ref appHits);
        if(panel==IntPtr.Zero)return;
        System.Threading.Interlocked.Increment(ref n);
        if(front==panel)System.Threading.Interlocked.Increment(ref hits);
@@ -25,6 +25,7 @@ public static class Quiet {
  public static int AppSamples {get{return appSamples;}}
  public static int AppHits {get{return appHits;}}
  public static void Start(IntPtr h){
+    monitored=h;
     panel=h;
  }
  public static int Samples {get{return n;}}
@@ -61,7 +62,13 @@ function Find-Panel {
 }
 $before=[Quiet]::GetForegroundWindow()
 $panel=@(Find-Panel)
-if($OpenIfMissing -and $panel.Count){throw 'Existing transfer panel belongs to another task. Preserved.'}
+if($PanelHandle){
+ if($OpenIfMissing -or $panel.Count -ne 1 -or $panel[0].Current.NativeWindowHandle -ne $PanelHandle){throw 'Requested transfer panel does not match. Preserved.'}
+}
+if($OpenIfMissing -and $panel.Count -eq 1){
+ $PanelHandle=$panel[0].Current.NativeWindowHandle
+ if(!$PanelHandle){throw 'Existing transfer panel has no handle. Preserved.'}
+}
 $panelAction='inspect'
 if(!$panel.Count -and $OpenIfMissing){
  . "$PSScriptRoot\open.ps1"
@@ -70,8 +77,9 @@ if(!$panel.Count -and $OpenIfMissing){
 }
 if($panel.Count -ne 1){throw 'One matching transfer window required'}
 $a=$panel[0]
-if($panelAction -eq 'inspect'){[Quiet]::WatchApp($a.Current.ProcessId)}
 $h=[IntPtr]$a.Current.NativeWindowHandle
+if($panelAction -eq 'inspect'){[Quiet]::WatchWindow($h)}
+if($PanelHandle){$panelAction='bound'}
 $all=@(Desc $a)
 $edits=@($all|Where-Object {$_.Current.ClassName -eq 'QLineEdit'} |Sort-Object {$_.Current.BoundingRectangle.X})
 $tables=@($all|Where-Object {$_.Current.ClassName -like '*FileListTableView'} |Sort-Object {$_.Current.BoundingRectangle.X})
@@ -80,8 +88,32 @@ $buttons=@($all|Where-Object {$_.Current.AutomationId -match '(^|\.)sendBtn$'} |
 if($edits.Count -ne 2 -or $tables.Count -ne 2 -or $queue.Count -ne 1 -or $buttons.Count -ne 2){throw 'control count mismatch'}
 $grids=@($tables|ForEach-Object {$_.GetCurrentPattern([Windows.Automation.GridPattern]::Pattern)})
 $jobs=$queue[0].GetCurrentPattern([Windows.Automation.GridPattern]::Pattern)
+if($PanelHandle){
+ . "$PSScriptRoot\queue.ps1"
+ if(!(Confirm-BridgeQueue $jobs)){throw 'Requested panel has other tasks. Preserved.'}
+ if([Quiet]::GetForegroundWindow() -eq $h -or [Quiet]::AppHits -or !$a.Current.IsEnabled -or
+    ([Quiet]::IsIconic($h) -and !$RestorePanel) -or !(Confirm-Target)){throw 'Requested panel must be in the background'}
+ Add-Type -Path (Join-Path $PSScriptRoot 'PanelGuard.cs')
+ $script:panelGuard=[PanelGuard]::new($h,[uint32]$a.Current.ProcessId,'文件传输',$true)
+ $script:panelGuard.Arm()
+ if($RestorePanel -and [Quiet]::IsIconic($h)){
+  if(!(Confirm-Target) -or !(Confirm-BridgeQueue $jobs)){throw 'Requested panel changed'}
+  $script:panelGuard.RestoreBoundPanel()
+  Start-Sleep -Milliseconds 850
+  if([Quiet]::IsIconic($h) -or !$script:panelGuard.Protects($h)){throw 'Requested panel did not restore in background'}
+  $edits=@($edits | Sort-Object {$_.Current.BoundingRectangle.X})
+  $tables=@($tables | Sort-Object {$_.Current.BoundingRectangle.X})
+  $buttons=@($buttons | Sort-Object {$_.Current.BoundingRectangle.X})
+  $grids=@($tables|ForEach-Object {$_.GetCurrentPattern([Windows.Automation.GridPattern]::Pattern)})
+ }
+}
 function Read-PathBox($i){$edits[$i].GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value}
 function Check-Window {
+ [uint32]$pidNow=0
+ [void][Quiet]::GetWindowThreadProcessId($h,[ref]$pidNow)
+ if($pidNow -notin $ids -or $a.Current.NativeWindowHandle -ne $h.ToInt64() -or
+    $a.Current.ClassName -notlike '*FileTransferMainWindow' -or !$a.Current.IsEnabled -or
+    $a.Current.IsOffscreen -or [Quiet]::AppHits){throw 'Transfer window changed or became active'}
  if($script:panelGuard -and (!$script:panelGuard.Protects($h) -or [Quiet]::AppHits)){throw 'Background protection interrupted'}
  if([Quiet]::Hits -gt 0 -or [Quiet]::GetForegroundWindow() -eq $h -or [Quiet]::IsIconic($h) -or !(Confirm-Target)){throw 'Panel must be open, in background, and match the device'}
 }
