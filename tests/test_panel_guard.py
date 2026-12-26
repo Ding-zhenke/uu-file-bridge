@@ -47,7 +47,7 @@ try {
  $event=$g.GetType().GetMethod('OnEvent',[Reflection.BindingFlags]'NonPublic,Instance')
  $video=[IntPtr][long]$env:TEST_VIDEO
  $event.Invoke($g,@([IntPtr]::Zero,[uint32]3,$video,[int]0,[int]0,[uint32]0,[uint32]0))
- if(!$g.Healthy -or $g.Activations){throw 'Unrelated remote-control window blocked transfer'}
+ if(!$g.WasForeground($video) -or !$g.Healthy -or $g.Activations){throw 'Unrelated remote-control window blocked transfer'}
  [Console]::WriteLine('ARMED')
  $target=[IntPtr][long][Console]::ReadLine()
  for($i=0;$i -lt 150 -and !$g.Protects($target);$i++){Start-Sleep -Milliseconds 20}
@@ -55,7 +55,7 @@ try {
  $event.Invoke($g,@([IntPtr]::Zero,[uint32]3,$video,[int]0,[int]0,[uint32]0,[uint32]0))
  if(!$g.Protects($target)){throw 'Remote video changed the file panel guard'}
  $event.Invoke($g,@([IntPtr]::Zero,[uint32]3,$target,[int]0,[int]0,[uint32]0,[uint32]0))
- if($g.Healthy -or !$g.Activations){throw 'Panel foreground was missed'}
+ if(!$g.WasForeground($target) -or $g.Healthy -or !$g.Activations){throw 'Panel foreground was missed'}
  [Console]::WriteLine('GUARDED')
  [void][Console]::ReadLine()
 }finally{$g.Dispose()}

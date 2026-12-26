@@ -132,6 +132,9 @@ public sealed class PanelGuard : IDisposable {
     }
     // Qt may expose the transfer title through UI Automation only. The caller
     // must first verify the file-window class, target label and both file grids.
+    public bool WasForeground(IntPtr h){
+        lock(wasForeground)return wasForeground.Contains(h);
+    }
     public string Report(IntPtr h){
         uint pid;
         uint tid=GetWindowThreadProcessId(h,out pid);

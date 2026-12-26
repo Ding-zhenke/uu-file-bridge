@@ -67,6 +67,39 @@ class WindowsTests(unittest.TestCase):
             self.assertNotRegex(source,re.compile(r'SetCursorPos|mouse_event|keybd_event|SendInput|SetForegroundWindow|SetFocus|AttachThreadInput|ShowWindow|Clipboard|SendKeys|SwitchToThisWindow|SetActiveWindow|\.SetValue\(',re.I))
             self.assertNotRegex(source,r'(?i)\b[A-Z]{2,12}-\d{8}[A-Z]{3,8}\b')
 
+    def test_panel_waits_for_stable_background(self):
+        import subprocess
+        script=r"""
+$ErrorActionPreference='Stop'
+. $env:OPEN_SCRIPT
+class Quiet {
+ static [int]$AppHits=0
+ static [int]$ticks=0
+ static [int]$until=7
+ static [IntPtr]GetForegroundWindow(){
+  if([Quiet]::ticks -le [Quiet]::until){return [IntPtr]15}
+  return [IntPtr]29
+ }
+}
+function Start-Sleep($Milliseconds){[Quiet]::ticks++}
+$panel=@{Current=@{ProcessId=42;NativeWindowHandle=15}}
+function Find-Panel { $panel }
+$bound=Wait-IdleFilePanel $panel ([IntPtr]15) 42
+if([Quiet]::ticks -ne 19 -or $bound.Current.NativeWindowHandle -ne 15){throw 'did not wait'}
+foreach($case in 'foreground','other','taken'){
+ [Quiet]::ticks=0
+ [Quiet]::until=if($case -eq 'foreground'){100}else{0}
+ if($case -eq 'other'){function Find-Panel { @{Current=@{ProcessId=42;NativeWindowHandle=16}} }}
+ if($case -eq 'taken'){[Quiet]::AppHits=1}
+ $stopped=$false
+ try{Wait-IdleFilePanel $panel ([IntPtr]15) 42}catch{if($_.Exception.Message -notlike 'UU *'){throw};$stopped=$true}
+ if(!$stopped){throw "accepted $case"}
+}
+"""
+        subprocess.run([shutil.which('pwsh.exe') or 'powershell.exe','-NoProfile','-NonInteractive','-Command',script],
+                       env=dict(os.environ,OPEN_SCRIPT=str(bridge.HERE/'open.ps1')),
+                       check=True,timeout=20,creationflags=subprocess.CREATE_NO_WINDOW)
+
     def test_preserve_unrelated_queue(self):
         import subprocess
         script=r"""

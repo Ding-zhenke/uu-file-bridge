@@ -6,6 +6,21 @@ function Find-HomeLabel([string]$text,[string]$parentClass) {
    $walker.GetParent($_).Current.ClassName -like $parentClass
  }
 }
+function Wait-IdleFilePanel($candidate,[IntPtr]$ph,$owner) {
+ $idle=0
+ foreach($tick in 1..80){
+     Start-Sleep -Milliseconds 250
+     if([Quiet]::AppHits -or $candidate.Current.ProcessId -ne $owner -or
+        $candidate.Current.NativeWindowHandle -ne $ph.ToInt64()){throw 'UU window changed'}
+     if([Quiet]::GetForegroundWindow() -eq $ph){$idle=0;continue}
+     $idle++
+     if($idle -ge 12){break}
+ }
+ $idlePanels=@(Find-Panel)
+ if($idle -lt 12 -or $idlePanels.Count -ne 1 -or $idlePanels[0].Current.NativeWindowHandle -ne $ph.ToInt64() -or
+    $idlePanels[0].Current.ProcessId -ne $owner -or [Quiet]::GetForegroundWindow() -eq $ph){throw 'UU file panel not idle'}
+ return $idlePanels[0]
+}
 function Open-TransferPanel {
  $mainWindows=@(Get-UURoots|Where-Object {$_.Current.ClassName -like '*HomePageMainWindow'})
  if($mainWindows.Count -ne 1){throw 'One logged-in UU main window is required'}
@@ -13,13 +28,26 @@ function Open-TransferPanel {
  $h=[IntPtr]$a.Current.NativeWindowHandle
  $owner=$a.Current.ProcessId
  Add-Type -Path (Join-Path $PSScriptRoot 'PanelGuard.cs')
- $script:panelGuard=[PanelGuard]::new($h,[uint32]$owner,'文件传输')
  [Quiet]::WatchWindow($h)
+ if($RestorePanel -and [Quiet]::IsIconic($h)){
+    $labels=$a.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.PropertyCondition]::new($ae::NameProperty,[string]$device))
+    $targets=@($labels|Where-Object {$_.Current.Name -ceq $device -and $walker.GetParent($_).Current.ClassName -like '*DeviceLeafItem'})
+    if($targets.Count -ne 1 -or !$a.Current.IsEnabled -or $a.Current.ProcessId -ne $owner -or
+       $a.Current.ClassName -notlike '*HomePageMainWindow' -or [Quiet]::AppHits){throw 'UU home target unavailable'}
+    $homeGuard=[PanelGuard]::new($h,[uint32]$owner,'UU',$true)
+    $script:restoreGuard=$homeGuard
+    $homeGuard.Arm()
+    $homeGuard.RestoreBoundPanel()
+    Start-Sleep -Milliseconds 1100
+    if(!$homeGuard.Protects($h) -or [Quiet]::IsIconic($h)){throw 'UU home restore interrupted'}
+    $script:homeRestored=$true
+ }
+ $script:panelGuard=[PanelGuard]::new($h,[uint32]$owner,'文件传输')
  . "$PSScriptRoot\panel.ps1"
  function Check-Window {
     [uint32]$current=0
     [void][Quiet]::GetWindowThreadProcessId($h,[ref]$current)
-    if(!$script:panelGuard.Healthy -or [Quiet]::AppHits -or $current -ne $owner -or $a.Current.ClassName -notlike '*HomePageMainWindow' -or
+    if(($script:restoreGuard -and !$script:restoreGuard.Protects($h)) -or !$script:panelGuard.Healthy -or [Quiet]::AppHits -or $current -ne $owner -or $a.Current.ClassName -notlike '*HomePageMainWindow' -or
        [Quiet]::GetForegroundWindow() -eq $h -or [Quiet]::IsIconic($h) -or !$a.Current.IsEnabled){
         throw 'UU home must be available in the background'
     }
@@ -54,10 +82,20 @@ function Open-TransferPanel {
        $ph=[IntPtr]$found[0].Current.NativeWindowHandle
        $script:ownedPanel=$ph
        $script:ownedProcess=$owner
+       if($RestorePanel -and ($script:panelGuard.WasForeground($ph) -or [Quiet]::GetForegroundWindow() -eq $ph)){
+           # Some Qt builds expose only the device name before the first show.
+           # Pause without sending input. Rebind only the same verified idle panel.
+           $script:openingForeground=$true
+           $idlePanel=Wait-IdleFilePanel $found[0] $ph $owner
+           $script:panelGuard.Dispose()
+           $script:panelGuard=$null
+           return $idlePanel
+       }
        if([Quiet]::GetForegroundWindow() -eq $ph -or !$script:panelGuard.Healthy){throw 'UU foreground change. No transfer submitted.'}
        $ready=@(Desc $found[0]|Where-Object {$_.Current.ClassName -like '*FileListTableView'})
        if($ready.Count -eq 2){
            Start-Sleep -Milliseconds 650
+           if($RestorePanel -and $script:panelGuard.WasForeground($ph)){continue}
            $confirmed=@(Find-Panel)
            if($confirmed.Count -ne 1 -or $confirmed[0].Current.NativeWindowHandle -ne $ph.ToInt64() -or
               $confirmed[0].Current.ProcessId -ne $owner -or $confirmed[0].Current.IsOffscreen -or

@@ -72,8 +72,15 @@ if($OpenIfMissing -and $panel.Count -eq 1){
 $panelAction='inspect'
 if(!$panel.Count -and $OpenIfMissing){
  . "$PSScriptRoot\open.ps1"
- $panel=@(Open-TransferPanel)
+ $script:restoreGuard=$null
+ try{$panel=@(Open-TransferPanel)}
+ finally{if($script:restoreGuard){$script:restoreGuard.Dispose();$script:restoreGuard=$null}}
  $panelAction='opened'
+ if($script:openingForeground){
+    $PanelHandle=$script:ownedPanel.ToInt64()
+    $panelAction='bound'
+    [Quiet]::Start($script:ownedPanel)
+ }
 }
 if($panel.Count -ne 1){throw 'One matching transfer window required'}
 $a=$panel[0]
@@ -93,7 +100,7 @@ if($PanelHandle){
  if(!(Confirm-BridgeQueue $jobs)){throw 'Requested panel has other tasks. Preserved.'}
  if([Quiet]::GetForegroundWindow() -eq $h -or [Quiet]::AppHits -or !$a.Current.IsEnabled -or
     ([Quiet]::IsIconic($h) -and !$RestorePanel) -or !(Confirm-Target)){throw 'Requested panel must be in the background'}
- Add-Type -Path (Join-Path $PSScriptRoot 'PanelGuard.cs')
+ if(!('PanelGuard' -as [type])){Add-Type -Path (Join-Path $PSScriptRoot 'PanelGuard.cs')}
  $script:panelGuard=[PanelGuard]::new($h,[uint32]$a.Current.ProcessId,'文件传输',$true)
  $script:panelGuard.Arm()
  if($RestorePanel -and [Quiet]::IsIconic($h)){
